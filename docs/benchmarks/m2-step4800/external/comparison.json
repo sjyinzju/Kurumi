@@ -2,7 +2,8 @@
   "scope": "m2-step4800",
   "completed_benchmarks": [
     "finben_bigdata",
-    "finben_acl"
+    "finben_acl",
+    "alphafin_test"
   ],
   "metrics": [
     {
@@ -84,6 +85,46 @@
       "m0": 0.27004913542298065,
       "m1": 0.2636401232499639,
       "m2_minus_m1": -0.002284112171763164
+    },
+    {
+      "benchmark_id": "alphafin_test",
+      "benchmark": "AlphaFin-Test",
+      "originals": 1000,
+      "metric": "accuracy",
+      "m2_step4800": 0.601,
+      "m0": 0.483,
+      "m1": 0.477,
+      "m2_minus_m1": 0.124
+    },
+    {
+      "benchmark_id": "alphafin_test",
+      "benchmark": "AlphaFin-Test",
+      "originals": 1000,
+      "metric": "mcc",
+      "m2_step4800": 0.20185980486021016,
+      "m0": -0.021305145181024096,
+      "m1": -0.0350334216531419,
+      "m2_minus_m1": 0.23689322651335204
+    },
+    {
+      "benchmark_id": "alphafin_test",
+      "benchmark": "AlphaFin-Test",
+      "originals": 1000,
+      "metric": "nll",
+      "m2_step4800": 0.6768396918559716,
+      "m0": 1.1105512955643257,
+      "m1": 1.0380208039247862,
+      "m2_minus_m1": -0.36118111206881465
+    },
+    {
+      "benchmark_id": "alphafin_test",
+      "benchmark": "AlphaFin-Test",
+      "originals": 1000,
+      "metric": "brier",
+      "m2_step4800": 0.23988584813530914,
+      "m0": 0.36685618365387146,
+      "m1": 0.3552090935437399,
+      "m2_minus_m1": -0.11532324540843078
     }
   ],
   "predicted_up_counts": [
@@ -102,6 +143,14 @@
       "m2_step4800": 1343,
       "m0": 2068,
       "m1": 2274
+    },
+    {
+      "benchmark": "AlphaFin-Test",
+      "originals": 1000,
+      "actual_up": 484,
+      "m2_step4800": 349,
+      "m0": 739,
+      "m1": 737
     }
   ],
   "pi_policy": {}
