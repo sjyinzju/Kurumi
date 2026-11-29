@@ -1,6 +1,6 @@
 {
   "scope": "m2-step2500",
-  "ashare_evaluation_state": "PAUSED_FOR_STEP4800",
+  "ashare_evaluation_state": "COMPLETE",
   "external_evaluation_state": "COMPLETE",
   "model_manifest_sha256": "4c904364fe272dc0db3df2b054d01df43c052ac749cef1d5908aec0de31cb366",
   "model_weights_sha256": {
@@ -17,5 +17,18 @@
     "4451|COMPLETED|0:0|14208|pgx[02-03]|2026-11-29T02:02:42|2026-11-29T05:59:30",
     "4458|REQUEUED|0:0|960|pgx02|2026-11-29T05:59:30|2026-11-29T06:15:30",
     "4458|CANCELLED by 1013|0:0|0|None assigned|2026-11-29T06:15:30|2026-11-29T06:15:30"
+  ],
+  "continuation": {
+    "stage": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-step2500-20261129",
+    "job_id": "4471",
+    "tools": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-step2500-20261129/paired-tools-fa8f5a1ee5b7",
+    "code_sha256": "fa8f5a1ee5b7e8f3351b54beb4f6a359fbadb863a3103a3167d09c136483a517",
+    "split_after_test_remaining": 3328,
+    "step4800_github_prerequisite": "c34d1b09e9cf9f44e7413f5b23920f46f8b6150d",
+    "already_scored_originals": 4490,
+    "remaining_originals": 3510
+  },
+  "completed_accounting": [
+    "4471|COMPLETED|m2-step2500-eval|0:0"
   ]
 }

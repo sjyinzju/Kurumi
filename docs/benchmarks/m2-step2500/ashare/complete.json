@@ -1,0 +1,26 @@
+{
+  "model": "m2_step2500",
+  "stage": "complete",
+  "selected": 8000,
+  "counts": {
+    "calibration": 2000,
+    "test_priority": 1000,
+    "test_remaining": 5000
+  },
+  "batches": 1617,
+  "tokens": 23460432,
+  "seconds": 24451.71355160419,
+  "forward_seconds": 24282.766449638642,
+  "originals_per_second": 0.3271754342744273,
+  "tokens_per_second": 959.4596284832089,
+  "updated_at": "2026-11-29T15:03:40.569549+00:00",
+  "job": "4471",
+  "restart": 0,
+  "node": "paired",
+  "ledger_sha256": "754d446e24d82445903c902eb75d1645cfa881aecfd7029eedd36710e4e12863",
+  "previous_paused_ledger_sha256": "37bcc700da8c2919cfd109364bda9b010e09f1e84861b0b523572a8157435a3c",
+  "partition_ledger_sha256": {
+    "prefix": "13526f0dade625e92fde6a454c69ca32b4383000627291a0ab910393a1a2de0c",
+    "suffix": "8369831e6becd300e3b8a61ffee90f0c048e3720ff7229af8b0af735e1f8da45"
+  }
+}

@@ -1,18 +1,32 @@
 {
-  "schema": "kurumi-m2-step2500-paused-v1",
-  "ashare_evaluation_state": "PAUSED_FOR_STEP4800",
+  "schema": "kurumi-m2-step2500-results-v1",
+  "ashare_evaluation_state": "COMPLETE",
   "model_manifest_sha256": "4c904364fe272dc0db3df2b054d01df43c052ac749cef1d5908aec0de31cb366",
-  "external_benchmark_protocol_sha256": "f00753af67f2ec9131e544189646028a7b30d663644802907c9a428a29c9a285",
-  "ashare_reference_commit": "da7cd04c090768bd08dafab0a11070711402721d",
+  "coverage": {
+    "calibration_originals": 2000,
+    "test_originals": 6000,
+    "external_benchmarks": 4,
+    "validation_originals": 3000
+  },
   "files_sha256": {
     "ashare/calibration_temperatures.json": "02640d4caf08e90a4b6bf5bef6173ea9494bfc3b25d5befab4ad5ab353056434",
+    "ashare/complete.json": "101a3d56c25a21c4d8777eb97e382b25883d3c8224eb59c82b67c8436d24d7ef",
+    "ashare/metrics.csv": "e7fd796510180a80325bee4e5db41c386e20829c49ba5eccf0c6882b09937b68",
+    "ashare/metrics.json": "c74cab12361840908dbf24319700105bd1dfa24b34ac4b34efed72d0b5355cf7",
+    "ashare/model.json": "c982d8c386171859ad6cdae2af291a35124962b8db8e3cd09e4071c8f203fbc1",
     "ashare/model_identity.json": "8a48aa300bda98ff300fe3e0a7262f474722bd78d061495d709bc0e0dae9d8c6",
+    "ashare/paired.json": "413c3bf43f4065e79e452932779b6b1f9b1745d8d48e984d138439e9a17a794d",
+    "ashare/paired_samples.parquet": "533563ec4d42f54b081a08c4689d64630407da088a29f6fa0eae36b1a54cf374",
     "ashare/paused_snapshot.json": "82ebd0b3333cba2fb431fa2de34682b24757902893954e3f0b2a127c440b805e",
     "ashare/predictions.sqlite.gz": "c9ae7751deab27f8f016dd0d6a0a55791e2266852e109b3db7278829dc766259",
+    "ashare/predictions_complete.sqlite.gz": "e02cbf74b076e87f9426d59368246bcd563135d3a795f912de38fef6ba9cb71f",
+    "ashare/predictions_m2_step2500.parquet": "e2a38b16c251525d5d4434b29032623527613db23f5049eed4ba4a3affb45e58",
     "ashare/profile.json": "a91bb877c70599f62cdb5b85d657f64c887685c7c0ebf18d5f8c75cfb677d70e",
     "ashare/progress.json": "3ec17a63fcf09e660d7e06d02b06cd9ced70748d88c68a33fa80d54cc3aca453",
-    "ashare/report.md": "8a888534e70c38e4b22d7df71be1cd82884bbc22bfe3a372ca5e147f42195bcf",
-    "execution.json": "260d802f2229f46b426579dbb83ab67c91001b81ccee5625b11f0ea79785b11a",
+    "ashare/report.md": "677205ea1e8294a2b665783add3584de14bd3713caec1a83565422eb3c620aae",
+    "ashare/temperatures.json": "2a7b5a31ac20e8e1de819b78e64505f3d3332e0bc2a53522c13b09c22f5f9c1e",
+    "ashare/throughput_batches.csv": "507c138e78730305f01ae88624ed299ec3de386b32b058a8254b70ff26002d20",
+    "execution.json": "d672e8d717aebfab99847f72bd6f477ad0555bccc7dcb535098b2bde09cec23f",
     "external/alphafin_test/metrics.json": "46999bd4dfb822687e89289d0472082014762ce7d17be2ac3a8d4b446adab459",
     "external/alphafin_test/predictions.parquet": "94930a483d8900936c13fd6768fca1443fffd715aa65075fa4cd74cf3c71eef9",
     "external/alphafin_test/responses.jsonl.gz": "bc39e27e607140da0cd7eb0e397b0cab641c33bafdda65f7242d696bb4c8e7b5",
@@ -33,9 +47,10 @@
     "external/run_manifest.json": "183721ac75a879158c4ee99feb4dff024642f95c0034eeb51c94d1164de98fc6",
     "model_manifest.json": "4c904364fe272dc0db3df2b054d01df43c052ac749cef1d5908aec0de31cb366",
     "README.md": "7817f6dafdc74880f86c9e7332e079dc3f2a8988896a76a043751d36a36d3adf",
-    "report.md": "c55fd53c3ddb3b3d9bc918667dc7d9563a175d8fe5886517b60ed9da9bea899a",
+    "report.md": "a60469ff5919678d5d91b19c3cfe8787b8bee80bc977a47ec601de02d7901bbf",
     "validation/metrics.json": "11ffdec7b309cb05f7831ba890c843fa04d8d97fa41b1982f132017a0ed416d8",
     "validation/predictions.parquet": "c75e4967a37f75465a91f5bfade3645b4942a3b2c3e4c1f4960c4f2aa1db7b6f",
     "validation/report.md": "bca3a02170fe888dabd7d5195ed31648bfaabe023a846fdb1a7d10b0d6a1daaa"
-  }
+  },
+  "paused_archive_commit": "ed8f96296348e1b5a874b30a8fcb054f9e68710c"
 }
