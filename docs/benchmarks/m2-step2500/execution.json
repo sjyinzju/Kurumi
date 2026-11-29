@@ -1,0 +1,21 @@
+{
+  "scope": "m2-step2500",
+  "ashare_evaluation_state": "PAUSED_FOR_STEP4800",
+  "external_evaluation_state": "COMPLETE",
+  "model_manifest_sha256": "4c904364fe272dc0db3df2b054d01df43c052ac749cef1d5908aec0de31cb366",
+  "model_weights_sha256": {
+    "lora": "26db1252feba924b4f822626bc566577565e30a19ebee58ee937e1c299394576",
+    "readout": "7425d3804cd5f7af4585b65d0bd350554896319f6d308e13e3cbcdadbbd4ffcd"
+  },
+  "deployment": {
+    "remote_run": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-step2500-20261129",
+    "payload": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-step2500-20261129/code-39cc13ed6325",
+    "payload_sha256": "39cc13ed6325b98d84bcfc763d21dd65e666a6ff844b420d0904c1bb0f8d1ab2",
+    "ashare_inputs": "/home/shijunyu/kurumi-research/runs/benchmarks/ashare-return-v1/m0-m1-20261129/payload-d6a456d895f1/inputs"
+  },
+  "paused_accounting": [
+    "4451|COMPLETED|0:0|14208|pgx[02-03]|2026-11-29T02:02:42|2026-11-29T05:59:30",
+    "4458|REQUEUED|0:0|960|pgx02|2026-11-29T05:59:30|2026-11-29T06:15:30",
+    "4458|CANCELLED by 1013|0:0|0|None assigned|2026-11-29T06:15:30|2026-11-29T06:15:30"
+  ]
+}

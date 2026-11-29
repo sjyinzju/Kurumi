@@ -1,0 +1,20 @@
+{
+  "model": "m2_step2500",
+  "stage": "test_remaining",
+  "selected": 4490,
+  "counts": {
+    "calibration": 2000,
+    "test_priority": 1000,
+    "test_remaining": 1490
+  },
+  "batches": 908,
+  "tokens": 13185871,
+  "seconds": 13432.22379400907,
+  "forward_seconds": 13338.70080254646,
+  "updated_at": "2026-11-29T06:15:19.695938+00:00",
+  "job": "4458",
+  "restart": 0,
+  "node": "pgx02",
+  "originals_per_second": 0.3342707856016062,
+  "tokens_per_second": 981.6595674858435
+}

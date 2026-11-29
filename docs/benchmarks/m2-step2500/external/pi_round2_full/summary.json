@@ -1,0 +1,510 @@
+{
+ "track": "round2/full",
+ "official_leaderboard": [
+  {
+   "model": "morph-reflex",
+   "final_usd": 1065.77,
+   "return_pct": 6.58
+  },
+  {
+   "model": "microsoft-decision-1",
+   "final_usd": 1063.56,
+   "return_pct": 6.36
+  },
+  {
+   "model": "jev-1.13",
+   "final_usd": 1031.32,
+   "return_pct": 3.13
+  },
+  {
+   "model": "google-gemini-decision-1",
+   "final_usd": 1007.71,
+   "return_pct": 0.77
+  },
+  {
+   "model": "karpo-m2",
+   "final_usd": 1000.0,
+   "return_pct": 0.0
+  },
+  {
+   "model": "jev-1.14",
+   "final_usd": 996.75,
+   "return_pct": -0.32
+  },
+  {
+   "model": "cloudflare-clef",
+   "final_usd": 988.55,
+   "return_pct": -1.15
+  },
+  {
+   "model": "perplexity-decider-v1.1-27b",
+   "final_usd": 954.93,
+   "return_pct": -4.51
+  },
+  {
+   "model": "microsoft-decision-1.1",
+   "final_usd": 952.87,
+   "return_pct": -4.71
+  },
+  {
+   "model": "cloudflare-clef-flash",
+   "final_usd": 921.93,
+   "return_pct": -7.81
+  },
+  {
+   "model": "perplexity-decider-v1.2",
+   "final_usd": 882.0,
+   "return_pct": -11.8
+  },
+  {
+   "model": "inception-mercury-decide",
+   "final_usd": 845.9,
+   "return_pct": -15.41
+  },
+  {
+   "model": "openai-gpt-6-luna-decisions",
+   "final_usd": 829.75,
+   "return_pct": -17.02
+  },
+  {
+   "model": "liquid-d1-ultra",
+   "final_usd": 828.46,
+   "return_pct": -17.15
+  },
+  {
+   "model": "nace-ai-drex-v1.5",
+   "final_usd": 766.63,
+   "return_pct": -23.34
+  }
+ ],
+ "period": {
+  "first_decision": "2026-08-28T10:15:00-04:00",
+  "last_decision": "2026-10-09T15:45:00-04:00",
+  "end_mark": "2026-10-12 13:45:00+00:00",
+  "decision_points": 90,
+  "trading_days": 30
+ },
+ "start_usd": 1000.0,
+ "costs_per_side": {
+  "crypto": 0.0025,
+  "etf": 0.0005
+ },
+ "agreement_pick": "41/90",
+ "results": [
+  {
+   "name": "CEILING: every decision right (hindsight)",
+   "kind": "ceiling",
+   "final_usd": 3946.45,
+   "return_pct": 294.65,
+   "max_drawdown_pct": -0.25,
+   "switches": 65,
+   "steps_in_cash": 4,
+   "best_choice_hits": "86/90"
+  },
+  {
+   "name": "cloudflare-clef [pick]",
+   "kind": "model",
+   "final_usd": 1125.79,
+   "return_pct": 12.58,
+   "max_drawdown_pct": -7.99,
+   "switches": 21,
+   "steps_in_cash": 1,
+   "best_choice_hits": "27/90",
+   "policy": "pick",
+   "before_release_usd": 1154.92,
+   "after_release_usd": 969.9,
+   "release_split_point": "2026-10-01"
+  },
+  {
+   "name": "cloudflare-clef [pick>=0.5]",
+   "kind": "model",
+   "final_usd": 988.55,
+   "return_pct": -1.15,
+   "max_drawdown_pct": -7.68,
+   "switches": 16,
+   "steps_in_cash": 66,
+   "best_choice_hits": "10/90",
+   "policy": "pick>=0.5"
+  },
+  {
+   "name": "cloudflare-clef-flash [pick]",
+   "kind": "model",
+   "final_usd": 842.24,
+   "return_pct": -15.78,
+   "max_drawdown_pct": -17.94,
+   "switches": 33,
+   "steps_in_cash": 0,
+   "best_choice_hits": "13/90",
+   "policy": "pick",
+   "before_release_usd": 853.68,
+   "after_release_usd": 986.61,
+   "release_split_point": "2026-10-01"
+  },
+  {
+   "name": "cloudflare-clef-flash [pick>=0.5]",
+   "kind": "model",
+   "final_usd": 921.93,
+   "return_pct": -7.81,
+   "max_drawdown_pct": -8.97,
+   "switches": 14,
+   "steps_in_cash": 74,
+   "best_choice_hits": "5/90",
+   "policy": "pick>=0.5"
+  },
+  {
+   "name": "google-gemini-decision-1 [pick]",
+   "kind": "model",
+   "final_usd": 840.16,
+   "return_pct": -15.98,
+   "max_drawdown_pct": -17.42,
+   "switches": 41,
+   "steps_in_cash": 6,
+   "best_choice_hits": "14/90",
+   "policy": "pick",
+   "before_release_usd": 840.16,
+   "after_release_usd": null,
+   "release_split_point": "none in window"
+  },
+  {
+   "name": "google-gemini-decision-1 [pick>=0.5]",
+   "kind": "model",
+   "final_usd": 1007.71,
+   "return_pct": 0.77,
+   "max_drawdown_pct": -1.34,
+   "switches": 12,
+   "steps_in_cash": 82,
+   "best_choice_hits": "4/90",
+   "policy": "pick>=0.5"
+  },
+  {
+   "name": "inception-mercury-decide [pick]",
+   "kind": "model",
+   "final_usd": 864.41,
+   "return_pct": -13.56,
+   "max_drawdown_pct": -13.82,
+   "switches": 26,
+   "steps_in_cash": 0,
+   "best_choice_hits": "17/90",
+   "policy": "pick",
+   "before_release_usd": 891.23,
+   "after_release_usd": 965.06,
+   "release_split_point": "2026-09-30"
+  },
+  {
+   "name": "inception-mercury-decide [pick>=0.5]",
+   "kind": "model",
+   "final_usd": 845.9,
+   "return_pct": -15.41,
+   "max_drawdown_pct": -15.67,
+   "switches": 26,
+   "steps_in_cash": 1,
+   "best_choice_hits": "16/90",
+   "policy": "pick>=0.5"
+  },
+  {
+   "name": "jev-1.13 [pick]",
+   "kind": "model",
+   "final_usd": 967.49,
+   "return_pct": -3.25,
+   "max_drawdown_pct": -13.62,
+   "switches": 26,
+   "steps_in_cash": 0,
+   "best_choice_hits": "25/90",
+   "policy": "pick",
+   "before_release_usd": 1015.27,
+   "after_release_usd": 951.98,
+   "release_split_point": "2026-09-17"
+  },
+  {
+   "name": "jev-1.13 [pick>=0.5]",
+   "kind": "model",
+   "final_usd": 1031.32,
+   "return_pct": 3.13,
+   "max_drawdown_pct": -12.27,
+   "switches": 31,
+   "steps_in_cash": 12,
+   "best_choice_hits": "22/90",
+   "policy": "pick>=0.5"
+  },
+  {
+   "name": "jev-1.14 [pick]",
+   "kind": "model",
+   "final_usd": 967.27,
+   "return_pct": -3.27,
+   "max_drawdown_pct": -11.45,
+   "switches": 31,
+   "steps_in_cash": 0,
+   "best_choice_hits": "23/90",
+   "policy": "pick",
+   "before_release_usd": 967.27,
+   "after_release_usd": null,
+   "release_split_point": "none in window"
+  },
+  {
+   "name": "jev-1.14 [pick>=0.5]",
+   "kind": "model",
+   "final_usd": 996.75,
+   "return_pct": -0.32,
+   "max_drawdown_pct": -11.48,
+   "switches": 31,
+   "steps_in_cash": 20,
+   "best_choice_hits": "20/90",
+   "policy": "pick>=0.5"
+  },
+  {
+   "name": "karpo-m2 [pick]",
+   "kind": "model",
+   "final_usd": 1068.55,
+   "return_pct": 6.86,
+   "max_drawdown_pct": -8.97,
+   "switches": 43,
+   "steps_in_cash": 1,
+   "best_choice_hits": "20/90",
+   "policy": "pick",
+   "before_release_usd": 1068.55,
+   "after_release_usd": null,
+   "release_split_point": "none in window"
+  },
+  {
+   "name": "karpo-m2 [pick>=0.5]",
+   "kind": "model",
+   "final_usd": 1000.0,
+   "return_pct": 0.0,
+   "max_drawdown_pct": 0.0,
+   "switches": 0,
+   "steps_in_cash": 90,
+   "best_choice_hits": "4/90",
+   "policy": "pick>=0.5"
+  },
+  {
+   "name": "liquid-d1-ultra [pick]",
+   "kind": "model",
+   "final_usd": 911.1,
+   "return_pct": -8.89,
+   "max_drawdown_pct": -14.46,
+   "switches": 31,
+   "steps_in_cash": 0,
+   "best_choice_hits": "15/90",
+   "policy": "pick",
+   "before_release_usd": 911.1,
+   "after_release_usd": null,
+   "release_split_point": "none in window"
+  },
+  {
+   "name": "liquid-d1-ultra [pick>=0.5]",
+   "kind": "model",
+   "final_usd": 828.46,
+   "return_pct": -17.15,
+   "max_drawdown_pct": -19.68,
+   "switches": 45,
+   "steps_in_cash": 26,
+   "best_choice_hits": "6/90",
+   "policy": "pick>=0.5"
+  },
+  {
+   "name": "microsoft-decision-1 [pick]",
+   "kind": "model",
+   "final_usd": 1020.54,
+   "return_pct": 2.05,
+   "max_drawdown_pct": -13.29,
+   "switches": 26,
+   "steps_in_cash": 0,
+   "best_choice_hits": "23/90",
+   "policy": "pick",
+   "before_release_usd": 1009.37,
+   "after_release_usd": 1010.06,
+   "release_split_point": "2026-10-09"
+  },
+  {
+   "name": "microsoft-decision-1 [pick>=0.5]",
+   "kind": "model",
+   "final_usd": 1063.56,
+   "return_pct": 6.36,
+   "max_drawdown_pct": -13.13,
+   "switches": 27,
+   "steps_in_cash": 15,
+   "best_choice_hits": "22/90",
+   "policy": "pick>=0.5"
+  },
+  {
+   "name": "microsoft-decision-1.1 [pick]",
+   "kind": "model",
+   "final_usd": 909.27,
+   "return_pct": -9.07,
+   "max_drawdown_pct": -12.61,
+   "switches": 29,
+   "steps_in_cash": 0,
+   "best_choice_hits": "22/90",
+   "policy": "pick",
+   "before_release_usd": 909.27,
+   "after_release_usd": null,
+   "release_split_point": "none in window"
+  },
+  {
+   "name": "microsoft-decision-1.1 [pick>=0.5]",
+   "kind": "model",
+   "final_usd": 952.87,
+   "return_pct": -4.71,
+   "max_drawdown_pct": -13.48,
+   "switches": 31,
+   "steps_in_cash": 28,
+   "best_choice_hits": "18/90",
+   "policy": "pick>=0.5"
+  },
+  {
+   "name": "morph-reflex [pick]",
+   "kind": "model",
+   "final_usd": 1018.0,
+   "return_pct": 1.8,
+   "max_drawdown_pct": -9.34,
+   "switches": 30,
+   "steps_in_cash": 0,
+   "best_choice_hits": "20/90",
+   "policy": "pick",
+   "before_release_usd": 1018.0,
+   "after_release_usd": null,
+   "release_split_point": "none in window"
+  },
+  {
+   "name": "morph-reflex [pick>=0.5]",
+   "kind": "model",
+   "final_usd": 1065.77,
+   "return_pct": 6.58,
+   "max_drawdown_pct": -5.6,
+   "switches": 38,
+   "steps_in_cash": 24,
+   "best_choice_hits": "19/90",
+   "policy": "pick>=0.5"
+  },
+  {
+   "name": "nace-ai-drex-v1.5 [pick]",
+   "kind": "model",
+   "final_usd": 742.35,
+   "return_pct": -25.77,
+   "max_drawdown_pct": -25.77,
+   "switches": 43,
+   "steps_in_cash": 0,
+   "best_choice_hits": "11/90",
+   "policy": "pick",
+   "before_release_usd": 751.68,
+   "after_release_usd": 986.6,
+   "release_split_point": "2026-10-09"
+  },
+  {
+   "name": "nace-ai-drex-v1.5 [pick>=0.5]",
+   "kind": "model",
+   "final_usd": 766.63,
+   "return_pct": -23.34,
+   "max_drawdown_pct": -23.79,
+   "switches": 30,
+   "steps_in_cash": 53,
+   "best_choice_hits": "7/90",
+   "policy": "pick>=0.5"
+  },
+  {
+   "name": "openai-gpt-6-luna-decisions [pick]",
+   "kind": "model",
+   "final_usd": 854.09,
+   "return_pct": -14.59,
+   "max_drawdown_pct": -18.24,
+   "switches": 31,
+   "steps_in_cash": 3,
+   "best_choice_hits": "9/90",
+   "policy": "pick",
+   "before_release_usd": 871.91,
+   "after_release_usd": 978.59,
+   "release_split_point": "2026-10-06"
+  },
+  {
+   "name": "openai-gpt-6-luna-decisions [pick>=0.5]",
+   "kind": "model",
+   "final_usd": 829.75,
+   "return_pct": -17.02,
+   "max_drawdown_pct": -21.11,
+   "switches": 38,
+   "steps_in_cash": 15,
+   "best_choice_hits": "7/90",
+   "policy": "pick>=0.5"
+  },
+  {
+   "name": "perplexity-decider-v1.1-27b [pick]",
+   "kind": "model",
+   "final_usd": 919.25,
+   "return_pct": -8.08,
+   "max_drawdown_pct": -12.07,
+   "switches": 29,
+   "steps_in_cash": 0,
+   "best_choice_hits": "21/90",
+   "policy": "pick",
+   "before_release_usd": 925.5,
+   "after_release_usd": 993.25,
+   "release_split_point": "2026-10-07"
+  },
+  {
+   "name": "perplexity-decider-v1.1-27b [pick>=0.5]",
+   "kind": "model",
+   "final_usd": 954.93,
+   "return_pct": -4.51,
+   "max_drawdown_pct": -11.87,
+   "switches": 35,
+   "steps_in_cash": 12,
+   "best_choice_hits": "19/90",
+   "policy": "pick>=0.5"
+  },
+  {
+   "name": "perplexity-decider-v1.2 [pick]",
+   "kind": "model",
+   "final_usd": 891.06,
+   "return_pct": -10.89,
+   "max_drawdown_pct": -16.14,
+   "switches": 28,
+   "steps_in_cash": 0,
+   "best_choice_hits": "15/90",
+   "policy": "pick",
+   "before_release_usd": 891.06,
+   "after_release_usd": null,
+   "release_split_point": "none in window"
+  },
+  {
+   "name": "perplexity-decider-v1.2 [pick>=0.5]",
+   "kind": "model",
+   "final_usd": 882.0,
+   "return_pct": -11.8,
+   "max_drawdown_pct": -15.06,
+   "switches": 36,
+   "steps_in_cash": 28,
+   "best_choice_hits": "11/90",
+   "policy": "pick>=0.5"
+  },
+  {
+   "name": "baseline: momentum #1 (no model)",
+   "kind": "baseline",
+   "final_usd": 715.77,
+   "return_pct": -28.42,
+   "max_drawdown_pct": -29.35,
+   "switches": 19,
+   "steps_in_cash": 0,
+   "best_choice_hits": "11/90"
+  },
+  {
+   "name": "baseline: buy & hold QQQ",
+   "kind": "baseline",
+   "final_usd": 1038.06,
+   "return_pct": 3.81,
+   "max_drawdown_pct": -2.23,
+   "switches": 1,
+   "steps_in_cash": 0,
+   "best_choice_hits": "0/90"
+  },
+  {
+   "name": "baseline: cash",
+   "kind": "baseline",
+   "final_usd": 1000.0,
+   "return_pct": 0.0,
+   "max_drawdown_pct": 0.0,
+   "switches": 0,
+   "steps_in_cash": 90,
+   "best_choice_hits": "4/90"
+  }
+ ]
+}

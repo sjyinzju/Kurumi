@@ -155,14 +155,19 @@ def metrics_rows(log_probs, targets, weights, states):
                        **metrics(log_prob[mask], targets[mask], weights[mask], horizon)}
 
 
-def paired_rows(log_probs, targets, weights, states, months, metric_rows):
+def paired_rows(log_probs, targets, weights, states, months, metric_rows, *, models=MODELS, baseline_method=None):
+    baseline, candidate = models
+    delta_name = f"delta_{candidate}_minus_{baseline}"
     index = {(r["group_type"], r["group"], r["horizon"], r["model"], r["method"]): r for r in metric_rows}
     for method in VARIANTS:
-        a, b = (probability_scores(log_probs[(key, method)], targets)[..., -1] for key in MODELS)
+        control_method = baseline_method or method
+        a = probability_scores(log_probs[baseline, control_method], targets)[..., -1]
+        b = probability_scores(log_probs[candidate, method], targets)[..., -1]
         for category, group, mask in group_keys(states):
             for horizon in (None, *range(len(HORIZONS))):
                 bucket = "all" if horizon is None else str(HORIZONS[horizon])
-                r0, r1 = (index[category, group, bucket, model, method] for model in MODELS)
+                r0 = index[category, group, bucket, baseline, control_method]
+                r1 = index[category, group, bucket, candidate, method]
                 if r0["targets"] != r1["targets"]:
                     raise ValueError("Paired models have different scoring denominators")
                 record = {"group_type": category, "group": group, "horizon": bucket, "method": method,
@@ -177,8 +182,9 @@ def paired_rows(log_probs, targets, weights, states, months, metric_rows):
                     delta = {key: r1[key] - r0[key] for key in METRICS}
                     if not np.isclose(paired["original_weighted_objective_delta"], delta["j"]):
                         raise ValueError("Matched pair objective disagrees with aggregate J")
-                    record.update(delta_m1_minus_m0=delta, j_month_bootstrap_95=paired["original_weighted_month_bootstrap_95"],
-                                  months=paired["months"])
+                    record.update({delta_name: delta,
+                                   "j_month_bootstrap_95": paired["original_weighted_month_bootstrap_95"],
+                                   "months": paired["months"]})
                 yield record
 
 
@@ -212,7 +218,7 @@ def save_predictions(path, samples, logits, log_probs, records, key):
     pq.write_table(pa.table(out), path, compression="zstd")
 
 
-def save_pairs(path, samples, targets, log_probs):
+def save_pairs(path, samples, targets, log_probs, *, models=MODELS):
     valid = targets >= 0
     rows, horizons = np.nonzero(valid)
     out = {
@@ -221,10 +227,10 @@ def save_pairs(path, samples, targets, log_probs):
         "target_class": pa.array(targets[valid], type=pa.int8()),
     }
     for method in VARIANTS:
-        a, b = (probability_scores(log_probs[(key, method)], targets)[valid] for key in MODELS)
+        a, b = (probability_scores(log_probs[(key, method)], targets)[valid] for key in models)
         for i, metric in enumerate(PROPER_FIELDS):
             out[f"{method}_delta_{metric}"] = (b - a)[:, i]
-        for key in MODELS:
+        for key in models:
             prob = np.exp(log_probs[(key, method)][valid])
             out[f"{key}_{method}_class"] = prob.argmax(-1).astype(np.int8)
             out[f"{key}_{method}_direction"] = direction_probabilities(prob).argmax(-1).astype(np.int8)

@@ -24,6 +24,7 @@ from kurumi.cn_efficiency_init import validate_frozen_m1, verify_original_model
 from kurumi.cn_efficiency_train import View, native_source_hashes
 from kurumi.karpo_numeric import TASK_IDS, KarpoNumericEncoder
 from kurumi.m1_model import frozen_identity, load_frozen, write_json
+from kurumi.m2_step2500 import MODEL_KEY, verify_received
 
 PROFILES = (("native", 4096), ("native", 8192), ("native", 16384), ("native", 24576),
             ("triton", 4096), ("triton", 8192), ("triton", 16384))
@@ -90,7 +91,7 @@ def hardware():
             "memory_bytes": gpu.total_memory, "torch": torch.__version__, "transformers": transformers.__version__}
 
 
-def load_identity(root, model, lock, view):
+def load_identity(root, model, lock, view, interim_receipt=None):
     base = root / "models/karpo-decision-31B"
     provenance = root / "runs/setup/model-manifest.json"
     frozen_path = root / "models/kurumi-m1" / lock["m1_train_run_id"] / "frozen/manifest.json"
@@ -119,6 +120,17 @@ def load_identity(root, model, lock, view):
                 or actual["weights_sha256"] != lock["m1_weights_sha256"]):
             raise ValueError("Expected the frozen M1 epoch 1 LoRA and Readout")
         identity["frozen"] = actual
+    elif model == MODEL_KEY:
+        manifest, interim = verify_received(interim_receipt)
+        frozen = frozen_identity(manifest)
+        original = frozen["identity"]
+        if (original["base_provenance"] != identity["provenance_sha256"]
+                or original["base_revision"] != identity["revision"]
+                or original["original_readout"] != identity["readout_sha256"]
+                or original["tokenizer_revision"] != encoder.tokenizer_revision
+                or original["native_source_files_sha256"] != view.manifest["native_source_files_sha256"]):
+            raise ValueError("M2 step 2500 expects a different original base or native encoder")
+        identity["interim"] = interim
     return base, frozen, identity
 
 
@@ -234,7 +246,7 @@ def infer(args, directory, view, stages, lock, files):
     from karpo_decision.decider import Decider
 
     gpu = hardware()
-    base, frozen, model = load_identity(args.root, args.model, lock["model"], view)
+    base, frozen, model = load_identity(args.root, args.model, lock["model"], view, args.interim_receipt)
     identity = {"schema": lock["schema"], "model_key": args.model, "model": model, "inputs": files,
                 "runner_sha256": file_sha(Path(__file__)), "runtime": gpu}
     with contextlib.closing(ledger(directory / "predictions.sqlite", identity)) as db:
@@ -273,9 +285,15 @@ def infer(args, directory, view, stages, lock, files):
                 raise ValueError(f"Unexpected model precision: {precision}")
             decider = Decider(ckpt, max_length=view.manifest["max_length"])
             log("loaded", model=args.model, seconds=time.perf_counter()-start, **precision, **task)
+            probe = {}
+            if args.model == MODEL_KEY:
+                from run_benchmarks import verify_m2_probe
+
+                probe = {"probe": verify_m2_probe(decider, frozen, model["interim"]["probe_sha256"])}
+                log("verified_interim_probe", **probe, **task)
             chosen = profile(decider, view, stages["calibration"], directory / "profile.json", identity)["chosen"]
             attention(decider, chosen["attention"])
-            write_json(directory / "model_identity.json", identity | {"precision": precision,
+            write_json(directory / "model_identity.json", identity | probe | {"precision": precision,
                        "checkpoint_choice_temperature": ckpt.config.temperatures["choice"], "execution": chosen})
             with torch.inference_mode():
                 for stage in completed_stages:
@@ -316,9 +334,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("root", "inputs", "output", "lock", "stop"):
         parser.add_argument(f"--{name}", type=Path, required=True)
-    parser.add_argument("--model", choices=("m0", "m1"), required=True)
+    parser.add_argument("--model", choices=("m0", "m1", MODEL_KEY), required=True)
     parser.add_argument("--priority-only", action="store_true")
+    parser.add_argument("--interim-receipt", type=Path)
     args = parser.parse_args()
+    if (args.model == MODEL_KEY) != (args.interim_receipt is not None):
+        parser.error("--interim-receipt identifies the exact step 2500 model")
     directory = args.output / args.model
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / "worker.lock").open("a") as worker:

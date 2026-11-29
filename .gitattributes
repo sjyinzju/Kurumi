@@ -1,6 +1,15 @@
 configs/benchmarks/ashare_return_v1.json text eol=lf
+configs/benchmarks/v1.toml text eol=lf whitespace=-blank-at-eof
+configs/benchmarks/sources.v1.lock.json text eol=lf
+src/kurumi/benchmark_adapters.py text eol=lf
 scripts/*ashare_return* text eol=lf
+scripts/m2_step2500_gb10.slurm text eol=lf
 docs/benchmarks/ashare-return-v1/*.csv text eol=lf
 docs/benchmarks/ashare-return-v1/*.json text eol=lf
 docs/benchmarks/ashare-return-v1/*.md text eol=lf
 docs/benchmarks/ashare-return-v1/*.parquet binary
+docs/benchmarks/m2-step2500/** -text
+docs/benchmarks/m2-step2500/**/*.parquet binary
+docs/benchmarks/m2-step2500/**/*.jsonl.gz binary
+docs/benchmarks/m2-step2500/**/*.sqlite.gz binary
+docs/benchmarks/m2-step2500/external/pi_round2_full/*.csv whitespace=cr-at-eol

@@ -1,0 +1,104 @@
+{
+  "schema": "kurumi-ashare-return-v1",
+  "model_key": "m2_step2500",
+  "model": {
+    "repo_id": "MachinePulseAI/karpo-decision-31B",
+    "revision": "b8e6fd7463cea8662c556d6257955d7ef9c10d19",
+    "provenance_sha256": "a5fd5df3146f085b516fe9088e2231a00e1c19434e4148d459360399f4a0aed7",
+    "readout_sha256": "ccb630d849aed395b9a61cf72cd375cf6f91ccd133998df691cc7185aa82b90a",
+    "native_revision": "6600011eb5cf46232d056ec0717dc726146d29de",
+    "tokenizer_sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+    "tokenizer_revision": "b36640b5450552ac96f908c71664932e4fa79485a9a5422436a779230eeb1bff",
+    "interim": {
+      "artifact_kind": "kurumi-m2-interim-eval-receipt",
+      "train_run_id": "m2-a1004-20261128T073527Z",
+      "update": 2500,
+      "checkpoint": "update-002500",
+      "model_manifest_sha256": "4c904364fe272dc0db3df2b054d01df43c052ac749cef1d5908aec0de31cb366",
+      "received_verified": true,
+      "trained_originals": 20000,
+      "weights_sha256": {
+        "lora": "26db1252feba924b4f822626bc566577565e30a19ebee58ee937e1c299394576",
+        "readout": "7425d3804cd5f7af4585b65d0bd350554896319f6d308e13e3cbcdadbbd4ffcd"
+      },
+      "probe_sha256": {
+        "probe.json": "7802e5fbde2cfa73735d125c2fd024d23114cf1ee7009eac1446fe0ba891cb49",
+        "probe.plan.zlib": "9950dd73a3df0ebedbf9e8e3a1d4539da5a759e19ed3e74886e2373b0c6c1306"
+      },
+      "receipt_sha256": "a9c2b3f3b81e8d54a6606ad03e2f022a9c30eb53c186abfc8b77c294104bd5e5",
+      "training_code_commit": "3ccdbf78a7599b3aaa94a89676479518ff10d193"
+    }
+  },
+  "inputs": {
+    "selection.json": "2fca991ee982ebdb252d59d72dca181a0c6b0bb9fd14403cd9e6604f9edc2e52",
+    "samples.parquet": "ec1e3a5ae5ac9aa107d2ca4e8add3b8d5a094dd987cbca756e15a32155294131",
+    "native.sqlite": "55536a24455bb79ad72827de45ee873ebc55773b5007bfdad4e4b2b7999f135b"
+  },
+  "runner_sha256": "e28475dcbaebe0e15c22a2408931515cef31620359987b290f57632b6f0b2bae",
+  "runtime": {
+    "name": "NVIDIA GB10",
+    "capability": [
+      12,
+      1
+    ],
+    "cuda": "13.0",
+    "memory_bytes": 130594160640,
+    "torch": "2.14.1+cu130",
+    "transformers": "5.17.0"
+  },
+  "probe": {
+    "sample_id": "CN|CN-603788.SH|2024-03-08",
+    "max_abs_probability_delta": 0.0007480829954147339,
+    "atol": 0.02,
+    "rtol": 0.02,
+    "probabilities": [
+      [
+        0.03314560279250145,
+        0.21006403863430023,
+        0.24488061666488647,
+        0.00997640285640955,
+        0.24251750111579895,
+        0.21547049283981323,
+        0.0439453087747097
+      ],
+      [
+        0.031729575246572495,
+        0.21226561069488525,
+        0.24477003514766693,
+        0.005487451329827309,
+        0.2388537973165512,
+        0.22024062275886536,
+        0.04665284603834152
+      ],
+      [
+        0.03374553844332695,
+        0.21480482816696167,
+        0.2383175492286682,
+        0.005568399094045162,
+        0.2298702746629715,
+        0.22493025660514832,
+        0.05276312306523323
+      ]
+    ]
+  },
+  "precision": {
+    "backbone": "torch.bfloat16",
+    "readout": "torch.float32"
+  },
+  "checkpoint_choice_temperature": 1.0,
+  "execution": {
+    "attention": "triton",
+    "pack_tokens": 16384,
+    "originals": 12,
+    "pack_count": 3,
+    "tokens": 35590,
+    "seconds": 36.107836697716266,
+    "originals_per_second": 0.3323378273935467,
+    "tokens_per_second": 985.6586064113607,
+    "max_logit_delta": 0.046955108642578125,
+    "mean_logit_delta": 0.006060933228582144,
+    "max_probability_delta": 0.002644166350364685,
+    "peak_reserved_bytes": 72502738944,
+    "accepted": true
+  }
+}

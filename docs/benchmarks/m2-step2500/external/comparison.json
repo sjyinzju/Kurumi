@@ -1,0 +1,215 @@
+{
+  "scope": "m2-step2500",
+  "completed_benchmarks": [
+    "finben_bigdata",
+    "finben_acl",
+    "alphafin_test",
+    "pi_round2_full"
+  ],
+  "metrics": [
+    {
+      "benchmark_id": "finben_bigdata",
+      "benchmark": "BigData22",
+      "originals": 1472,
+      "metric": "accuracy",
+      "m2_step2500": 0.4476902173913043,
+      "m0": 0.5414402173913043,
+      "m1": 0.5597826086956522,
+      "m2_minus_m1": -0.1120923913043479
+    },
+    {
+      "benchmark_id": "finben_bigdata",
+      "benchmark": "BigData22",
+      "originals": 1472,
+      "metric": "mcc",
+      "m2_step2500": 0.0,
+      "m0": 0.040208002427761985,
+      "m1": 0.0724967223522397,
+      "m2_minus_m1": -0.0724967223522397
+    },
+    {
+      "benchmark_id": "finben_bigdata",
+      "benchmark": "BigData22",
+      "originals": 1472,
+      "metric": "nll",
+      "m2_step2500": 0.7136873067899095,
+      "m0": 0.6925534304619658,
+      "m1": 0.6880745887321743,
+      "m2_minus_m1": 0.02561271805773524
+    },
+    {
+      "benchmark_id": "finben_bigdata",
+      "benchmark": "BigData22",
+      "originals": 1472,
+      "metric": "brier",
+      "m2_step2500": 0.2601834710376303,
+      "m0": 0.24942767662483808,
+      "m1": 0.2473227813816769,
+      "m2_minus_m1": 0.012860689655953383
+    },
+    {
+      "benchmark_id": "finben_acl",
+      "benchmark": "ACL18",
+      "originals": 3720,
+      "metric": "accuracy",
+      "m2_step2500": 0.4870967741935484,
+      "m0": 0.48870967741935484,
+      "m1": 0.489247311827957,
+      "m2_minus_m1": -0.002150537634408589
+    },
+    {
+      "benchmark_id": "finben_acl",
+      "benchmark": "ACL18",
+      "originals": 3720,
+      "metric": "mcc",
+      "m2_step2500": 0.0,
+      "m0": -0.025635810679473216,
+      "m1": -0.02795986449550597,
+      "m2_minus_m1": 0.02795986449550597
+    },
+    {
+      "benchmark_id": "finben_acl",
+      "benchmark": "ACL18",
+      "originals": 3720,
+      "metric": "nll",
+      "m2_step2500": 0.7053945902495159,
+      "m0": 0.7408338724176706,
+      "m1": 0.7229367503782045,
+      "m2_minus_m1": -0.01754216012868859
+    },
+    {
+      "benchmark_id": "finben_acl",
+      "benchmark": "ACL18",
+      "originals": 3720,
+      "metric": "brier",
+      "m2_step2500": 0.2560602143582616,
+      "m0": 0.27004913542298065,
+      "m1": 0.2636401232499639,
+      "m2_minus_m1": -0.007579908891702292
+    },
+    {
+      "benchmark_id": "alphafin_test",
+      "benchmark": "AlphaFin-Test",
+      "originals": 1000,
+      "metric": "accuracy",
+      "m2_step2500": 0.516,
+      "m0": 0.483,
+      "m1": 0.477,
+      "m2_minus_m1": 0.039000000000000035
+    },
+    {
+      "benchmark_id": "alphafin_test",
+      "benchmark": "AlphaFin-Test",
+      "originals": 1000,
+      "metric": "mcc",
+      "m2_step2500": 0.0,
+      "m0": -0.021305145181024096,
+      "m1": -0.0350334216531419,
+      "m2_minus_m1": 0.0350334216531419
+    },
+    {
+      "benchmark_id": "alphafin_test",
+      "benchmark": "AlphaFin-Test",
+      "originals": 1000,
+      "metric": "nll",
+      "m2_step2500": 0.6970250669507908,
+      "m0": 1.1105512955643257,
+      "m1": 1.0380208039247862,
+      "m2_minus_m1": -0.34099573697399543
+    },
+    {
+      "benchmark_id": "alphafin_test",
+      "benchmark": "AlphaFin-Test",
+      "originals": 1000,
+      "metric": "brier",
+      "m2_step2500": 0.25163006586738995,
+      "m0": 0.36685618365387146,
+      "m1": 0.3552090935437399,
+      "m2_minus_m1": -0.10357902767634997
+    },
+    {
+      "benchmark_id": "pi_round2_full",
+      "benchmark": "PI Trading Arena",
+      "originals": 90,
+      "metric": "final_usd",
+      "m2_step2500": 1000.0,
+      "m0": 816.38,
+      "m1": 836.02,
+      "m2_minus_m1": 163.98000000000002
+    },
+    {
+      "benchmark_id": "pi_round2_full",
+      "benchmark": "PI Trading Arena",
+      "originals": 90,
+      "metric": "return_pct",
+      "m2_step2500": 0.0,
+      "m0": -18.36,
+      "m1": -16.4,
+      "m2_minus_m1": 16.4
+    },
+    {
+      "benchmark_id": "pi_round2_full",
+      "benchmark": "PI Trading Arena",
+      "originals": 90,
+      "metric": "max_drawdown_pct",
+      "m2_step2500": 0.0,
+      "m0": -20.88,
+      "m1": -20.48,
+      "m2_minus_m1": 20.48
+    },
+    {
+      "benchmark_id": "pi_round2_full",
+      "benchmark": "PI Trading Arena",
+      "originals": 90,
+      "metric": "switches",
+      "m2_step2500": 0,
+      "m0": 43,
+      "m1": 46,
+      "m2_minus_m1": -46
+    },
+    {
+      "benchmark_id": "pi_round2_full",
+      "benchmark": "PI Trading Arena",
+      "originals": 90,
+      "metric": "steps_in_cash",
+      "m2_step2500": 90,
+      "m0": 13,
+      "m1": 16,
+      "m2_minus_m1": 74
+    }
+  ],
+  "predicted_up_counts": [
+    {
+      "benchmark": "BigData22",
+      "originals": 1472,
+      "actual_up": 813,
+      "m2_step2500": 0,
+      "m0": 1068,
+      "m1": 1165
+    },
+    {
+      "benchmark": "ACL18",
+      "originals": 3720,
+      "actual_up": 1908,
+      "m2_step2500": 0,
+      "m0": 2068,
+      "m1": 2274
+    },
+    {
+      "benchmark": "AlphaFin-Test",
+      "originals": 1000,
+      "actual_up": 484,
+      "m2_step2500": 0,
+      "m0": 739,
+      "m1": 737
+    }
+  ],
+  "pi_policy": {
+    "scenarios": 90,
+    "cash": 90,
+    "positions_changed": 0,
+    "max_choice_probability": 0.37969647024756625,
+    "below_choice_threshold": 90,
+    "below_regime_threshold": 0
+  }
+}

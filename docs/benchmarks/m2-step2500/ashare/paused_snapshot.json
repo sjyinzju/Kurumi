@@ -1,0 +1,31 @@
+{
+  "scope": "m2-step2500",
+  "state": "PAUSED_FOR_STEP4800",
+  "paused_utc": "2026-11-29T06:15:19.699702+00:00",
+  "calibration": 2000,
+  "test": 2490,
+  "test_expected": 6000,
+  "test_remaining": 3510,
+  "originals_persisted": 4490,
+  "complete_batches": 908,
+  "tokens_persisted": 13185871,
+  "by_job": {
+    "4451": 4365,
+    "4458": 125
+  },
+  "slurm_accounting": [
+    "4451|COMPLETED|0:0|14208|pgx[02-03]|2026-11-29T02:02:42|2026-11-29T05:59:30",
+    "4458|REQUEUED|0:0|960|pgx02|2026-11-29T05:59:30|2026-11-29T06:15:30",
+    "4458|CANCELLED by 1013|0:0|0|None assigned|2026-11-29T06:15:30|2026-11-29T06:15:30"
+  ],
+  "integrity_check": "ok",
+  "validated_exact_frozen_batch_prefix": true,
+  "files_sha256": {
+    "predictions.sqlite": "37bcc700da8c2919cfd109364bda9b010e09f1e84861b0b523572a8157435a3c",
+    "model_identity.json": "8a48aa300bda98ff300fe3e0a7262f474722bd78d061495d709bc0e0dae9d8c6",
+    "profile.json": "a91bb877c70599f62cdb5b85d657f64c887685c7c0ebf18d5f8c75cfb677d70e",
+    "progress.json": "3ec17a63fcf09e660d7e06d02b06cd9ced70748d88c68a33fa80d54cc3aca453"
+  },
+  "test_scored": false,
+  "sqlite_gzip_sha256": "c9ae7751deab27f8f016dd0d6a0a55791e2266852e109b3db7278829dc766259"
+}

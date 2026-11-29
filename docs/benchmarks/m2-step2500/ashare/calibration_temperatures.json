@@ -1,0 +1,23 @@
+{
+  "1": {
+    "temperature": 1.1397854780931318,
+    "valid_calibration_targets": 1999,
+    "nll_raw": 1.721405625724796,
+    "nll_calibrated": 1.7188853954426793,
+    "at_bound": false
+  },
+  "5": {
+    "temperature": 1.14151315347533,
+    "valid_calibration_targets": 1930,
+    "nll_raw": 1.6971255193013648,
+    "nll_calibrated": 1.6945504387615424,
+    "at_bound": false
+  },
+  "20": {
+    "temperature": 1.4031717129906836,
+    "valid_calibration_targets": 1722,
+    "nll_raw": 1.76253818968932,
+    "nll_calibrated": 1.7457543364515173,
+    "at_bound": false
+  }
+}
