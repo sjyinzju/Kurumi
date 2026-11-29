@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from .cn_text_corpus import ECONOMIC, SPACE, evidence_spans, normalized_body, source_metadata
 from .cn_text_sources import sha
 
-EVIDENCE_VERSION = "cn-company-evidence.v4"
+EVIDENCE_VERSION = "cn-company-evidence.v5"
 LIMITS = {
     "conservative": {"news": 920, "event": 880, "periodic": 740},
     "compact": {"news": 256, "event": 288, "periodic": 224},
@@ -75,6 +75,11 @@ CONNECTED = re.compile(r"^(?:根据(?:协议|公告|安排)|按照(?:协议|规�
                        r"除上述|就此|公司方面|并(?:已|将|拟|在))")
 ISSUER_ORDER = re.compile(r"^(?:(?:近日|近期|日前|目前|报告期内)[，,]\s*)?(?:本公司|该公司|公司)"
                           r"(?:已|新)?(?:获得|接获|收到|中标|承接)[^。！？；]{2,100}(?:订单|合同|项目)")
+NAMED_STATEMENT = re.compile(r"^(?:曾|此前|近日)?(?:公开|在(?:互动平台|业绩说明会|公告中))?"
+                             r"(?:称|表示|披露|指出)[，,：:]")
+DECLARED_OUTCOME = re.compile(r"主要产品为|已经应用(?:到|于)|(?:已|正常)量产交付")
+CONTINUED_PERIOD = re.compile(r"^(?:第?[一二三四1-4]季度|\d{1,2}月\d{1,2}日|度)")
+WRAPPED_FINANCIAL_WORDS = frozenset({"余额", "金额", "数量", "占比", "净利", "股份", "合计"})
 UNSAFE_COLUMNS = re.compile(r"[\u3400-\u9fff] {3,}[\u3400-\u9fff]|\d {3,}[-+−]?\d")
 CLAUSE_END = re.compile(r"[。！？][”’」』）)]*$")
 METRIC_NAME = (r"(?:营业(?:总)?收入|归属于.{0,24}(?:净利润|权益)|扣除.{0,24}净利润|"
@@ -99,6 +104,7 @@ ACCOUNTING_POLICY = re.compile(
     r"(?:在(?:租赁开始日|判断金融资产转移)|合同中存在可变对价|预期信用损失[，,]?(?:是指|指)|"
     r"金融资产转移不满足终止确认条件|在初始确认日发生违约|"
     r"继续涉入被转移金融资产|金融工具信用风险自初始确认|收取该金融资产现金流量的合同权利终止|"
+    r"以常规方式买卖金融资产|在租赁期开始日|该指定一经作出[,，]不得撤销|"
     r"设定受益计划产生的服务成本|持续经营损益和终止经营损益|终止经营的减值损失和转回金额)"
 )
 OCCURRED = re.compile(r"本报告期|报告期内|本期实际|(?:20\d{2}年)?\d{1,2}月\d{1,2}日|截至|"
@@ -156,8 +162,27 @@ def table_text(literal):
     return "\n".join(rows)
 
 
-def fragments(body, *, complete_prose):
+def prose_blocks(body, reconnect):
+    previous = None
     for start, end, page, _ in evidence_spans(body, split_long=False):
+        if previous:
+            leading, trailing, prior_page = previous
+            if (reconnect and prior_page == page and not body[trailing:start].strip()
+                    and not CLAUSE_END.search(body[leading:trailing])):
+                tail = body[max(leading, trailing - 24):trailing]
+                if (re.search(r"20\d{2}\s*年$", tail) and CONTINUED_PERIOD.match(body[start:start + 18])
+                        or tail[-1] + body[start] in WRAPPED_FINANCIAL_WORDS
+                        and QUANTITY.search(body[leading:trailing])):
+                    previous = (leading, end, page)
+                    continue
+            yield previous
+        previous = (start, end, page)
+    if previous:
+        yield previous
+
+
+def fragments(body, *, complete_prose):
+    for start, end, page in prose_blocks(body, reconnect=complete_prose):
         literal = body[start:end]
         parts = list(SENTENCE.finditer(literal))
         for i, part in enumerate(parts):
@@ -307,6 +332,22 @@ def news_units(body, span, identity, day):
         yield span, news_actors(text, identity, day, matches), bool(matches)
         return
     literal = body[start:end]
+    statements = []
+    clauses = re.finditer(r"[^；;]+[；;]*", literal) if re.search(r"[；;]", literal) else ()
+    for clause in clauses:
+        text = prose_text(clause[0])
+        normalized = unicodedata.normalize("NFKC", text)
+        named = identity.mentions(normalized, day)
+        if (not named or normalized[:named[0][0]].strip(" “\"") or
+                not NAMED_STATEMENT.match(normalized[named[0][1]:]) or
+                not (substantive(text) or DECLARED_OUTCOME.search(text))):
+            statements.clear()
+            break
+        _, _, issuer, name = named[0]
+        statements.append(((start + clause.start(), start + clause.end(), page, text), ((issuer, name),), True))
+    if len({actors[0][0] for _, actors, _ in statements}) > 1:
+        yield from statements
+        return
     # Separate independent clauses by explicitly named actor. Keep joint transaction clauses whole.
     clauses = list(re.finditer(r"[^，,；]+[，,；]*", literal))
     named = [(i, news_actors(prose_text(clause[0]), identity, day)) for i, clause in enumerate(clauses)

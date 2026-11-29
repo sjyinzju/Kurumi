@@ -8,7 +8,7 @@ from array import array
 from bisect import bisect_right
 from collections import Counter, defaultdict, deque
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
@@ -89,8 +89,7 @@ def draw(rows, limits, priority_days=None, uncovered_days=None):
         window = "company_news" if row["kind"] == "news" else document_class(row)
         lookback = LOOKBACK[window]
         observed = date.fromisoformat(day)
-        position = bisect_right(dates, observed)
-        frozen = position < len(dates) and dates[position] < observed + timedelta(days=lookback)
+        frozen = bisect_right(dates, observed + timedelta(days=lookback - 1)) - bisect_right(dates, observed)
         missing = (uncovered_days or {}).get(issuer, ())
         stamp = observed.toordinal()
         opportunity = (bisect_right(missing, stamp + lookback - 1) - bisect_right(missing, stamp))
@@ -98,11 +97,13 @@ def draw(rows, limits, priority_days=None, uncovered_days=None):
                       SIGNIFICANT_ANNOUNCEMENT.search(row["title"])
                       else 2 if ADMINISTRATIVE.search(row["title"]) else 1)
         bucket = row["kind"], title_rank, rank, row.get("exchange") or row["provider"], day[:7]
-        groups[bucket].append((not frozen, -opportunity, day, row))
-    # Exhaust priority bands across years before moving to ordinary and procedural filings.
+        cost = row.get("declared_size_kib")
+        known_cost = cost if isinstance(cost, (int, float)) and cost > 0 else float("inf")
+        groups[bucket].append((-frozen, -opportunity, known_cost, day, row))
+    # Interleave full reports and significant events across years before processing ordinary filings.
     queues = defaultdict(list)
     for (_, tier, *_), rows in sorted(groups.items()):
-        queues[tier].append(deque(sorted(rows, key=lambda item: (*item[:-1], item[-1]["source_url"]))))
+        queues[max(0, tier)].append(deque(sorted(rows, key=lambda item: (*item[:-1], item[-1]["source_url"]))))
     groups.clear()
     del priority_days, uncovered_days
     seen = set()
@@ -134,14 +135,16 @@ def acquire(capture, rows, cache, workers, previous_hashes, *, checkpoint=None):
     new = set()
     failed = Counter()
     blocked = set()
+    started = datetime.now(UTC)
 
     def fetch(row):
         receipt = body_receipt(capture, row, row["provider"])
+        fresh = datetime.fromisoformat(receipt["retrieved_at"]) >= started
         if receipt["query_status"] != "ok":
-            return row["provider"], receipt.get("failure_reason") or receipt["query_status"], None
+            return row["provider"], receipt.get("failure_reason") or receipt["query_status"], None, fresh
         body = initial_document(row | {k: receipt[k] for k in ("raw_ref", "raw_hash", "retrieved_at")}
                                 | {"_body_receipt": receipt}, capture, {}, cache)
-        return row["provider"], body["parse_status"], receipt["raw_hash"]
+        return row["provider"], body["parse_status"], receipt["raw_hash"], fresh
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         pending = iter(rows)
@@ -158,15 +161,17 @@ def acquire(capture, rows, cache, workers, previous_hashes, *, checkpoint=None):
                 break
             finished, active = wait(active, return_when=FIRST_COMPLETED)
             for result in finished:
-                source, status, digest = result.result()
+                source, status, digest, fresh = result.result()
                 counts[(source, status)] += 1
-                transport_failure = status in {
-                    "HTTP_401", "HTTP_403", "HTTP_429", "HTTP_502", "HTTP_503", "HTTP_504",
-                    "ConnectTimeout", "ConnectionError", "ReadTimeout", "ProxyError", "SSLError",
-                }
-                failed[source] = failed[source] + 1 if transport_failure else 0
-                if failed[source] >= workers * 3:
-                    blocked.add(source)
+                if fresh:
+                    transport_failure = status in {
+                        "HTTP_401", "HTTP_403", "HTTP_429", "HTTP_502", "HTTP_503", "HTTP_504",
+                        "ConnectTimeout", "ConnectionError", "ReadTimeout", "ProxyError", "SSLError",
+                        "ChunkedEncodingError",
+                    }
+                    failed[source] = failed[source] + 1 if transport_failure else 0
+                    if failed[source] >= workers * 3:
+                        blocked.add(source)
                 if status == "ok":
                     if digest not in previous_hashes:
                         new.add(digest)

@@ -7,6 +7,7 @@ import json
 import re
 from collections import Counter, defaultdict
 from datetime import date
+from inspect import getfile
 from pathlib import Path
 
 import duckdb
@@ -14,7 +15,7 @@ import pyarrow as pa
 
 from kurumi.cn_text_index import LOOKBACK, SPLIT_COUNTS, checked_anchor
 from kurumi.cn_text_facts import ANNUAL_COLUMNS, policy_template
-from kurumi.cn_text_sources import file_hash, read_json, write_json
+from kurumi.cn_text_sources import file_hash, read_json, sha, write_json
 from kurumi.numeric_loader import FINANCIALS
 from verify_cn_text import view
 
@@ -171,7 +172,7 @@ def novel_in_input(part, document, fundamentals):
     return concrete
 
 
-def measure(anchor, before, after, v3, network, cache, m2=None):
+def measure(anchor, before, after, v3, network, cache, m2=None, progress=None):
     numeric, _, _ = checked_anchor(anchor)
     base_m = read_json(before / "manifest.json")
     final_m = read_json(after / "manifest.json") if after else None
@@ -190,6 +191,20 @@ def measure(anchor, before, after, v3, network, cache, m2=None):
     metrics = ("eligible", "compatible", "industry_compatible", *labels, "independent_facts", "novel_facts",
                "repeated_refs", "stand_alone_tokens")
     network_hashes = set(network)
+    pool_hash = file_hash(v3 / "pool.parquet") if v3 else None
+    signature = None
+    if progress:
+        signature = {
+            "numeric": file_hash(numeric / "manifest.json"),
+            "before": file_hash(before / "manifest.json"),
+            "after": file_hash(after / "manifest.json") if after else None,
+            "v3_manifest": file_hash(v3 / "manifest.json") if v3 else None,
+            "v3_pool": pool_hash,
+            "m2": m2_inputs,
+            "network": sha("\n".join(sorted(network_hashes)).encode()),
+            "measure": file_hash(Path(__file__)),
+            "fact_rules": file_hash(Path(getfile(policy_template))),
+        }
     counts = defaultdict(Counter)
     gains = Counter()
     transitions = Counter()
@@ -198,6 +213,16 @@ def measure(anchor, before, after, v3, network, cache, m2=None):
     used_facts = set()
     m2_expected = {}
     years = sorted({int(p.name[6:10]) for p in (before / "sample_text_index").glob("month=*")})
+
+    def collect(result):
+        for key, values in result["counts"]:
+            counts[tuple(key)].update(values)
+        gains.update({tuple(k): v for k, v in result["gains"]})
+        transitions.update({tuple(k): v for k, v in result["transitions"]})
+        gains_by_origin.update({tuple(k): v for k, v in result["gains_by_origin"]})
+        removed_reasons.update(result["removed_reasons"])
+        used_facts.update(map(tuple, result["facts"]))
+
     cfg = {"threads": 3, "memory_limit": "2200MB", "temp_directory": str(cache)}
     with duckdb.connect(config=cfg) as con:
         old, previous = document_facts(con, "prior", before, (), ())
@@ -224,6 +249,20 @@ def measure(anchor, before, after, v3, network, cache, m2=None):
             m2_expected[name] = size
         cohorts = ["fixed", "v3"] if v3 else ["fixed"]
         for year in years:
+            checkpoint = progress / f"{year}.json" if progress else None
+            if checkpoint and checkpoint.is_file():
+                result = read_json(checkpoint)
+                if result["signature"] != signature or result["year"] != year:
+                    raise ValueError(f"The coverage checkpoint does not match the current inputs: {checkpoint}")
+                collect(result)
+                print(f"Reused {year}", flush=True)
+                continue
+            year_counts = defaultdict(Counter)
+            year_gains = Counter()
+            year_transitions = Counter()
+            year_gains_by_origin = Counter()
+            year_removed = Counter()
+            year_used_facts = set()
             view(con, "anchor_samples", numeric / f"samples/market_id=CN/year={year}/*.parquet")
             if v3:
                 view(con, "points", v3 / f"points/{year}.parquet")
@@ -258,10 +297,10 @@ def measure(anchor, before, after, v3, network, cache, m2=None):
                         con.execute("""CREATE OR REPLACE TEMP TABLE old_sources AS
                             SELECT DISTINCT sample_id,raw,issuer,asof_utc FROM selected""")
                     sources, used = measure_selected(con, after, year, "updated", new, precision, trace=cohort == "fixed")
-                    used_facts.update(used)
+                    year_used_facts.update(used)
                     for source, mode, origin, n, novel_n, refs in sources:
                         for label, value in (("samples", n), ("novel_samples", novel_n), ("fact_refs", refs)):
-                            gains[(source, mode, origin, label)] += value
+                            year_gains[(source, mode, origin, label)] += value
                     flags = con.execute("""
                         SELECT count(*) FILTER (b.company AND NOT coalesce(a.company,false)),
                                count(*) FILTER (a.company AND NOT coalesce(b.company,false)),
@@ -271,15 +310,15 @@ def measure(anchor, before, after, v3, network, cache, m2=None):
                     """).fetchone()
                     for label, value in zip(("company_gained", "company_removed", "novel_gained", "novel_removed"),
                                             flags, strict=True):
-                        transitions[(cohort, label)] += value
+                        year_transitions[(cohort, label)] += value
                     if cohort == "fixed":
                         for origin, company_gain, novel_gain in con.execute("""
                             SELECT b.origin,count(DISTINCT b.sample_id) FILTER (NOT coalesce(a.company,false)),
                                    count(DISTINCT b.sample_id) FILTER (b.novel AND NOT coalesce(a.novel,false))
                             FROM selected b JOIN prior_samples a USING(sample_id) WHERE b.rendered GROUP BY b.origin
                         """).fetchall():
-                            gains_by_origin[(origin, "company_gained")] += company_gain
-                            gains_by_origin[(origin, "novel_gained")] += novel_gain
+                            year_gains_by_origin[(origin, "company_gained")] += company_gain
+                            year_gains_by_origin[(origin, "novel_gained")] += novel_gain
                         for reason, size in con.execute(f"""
                             WITH report AS (
                                 SELECT p.sample_id,bool_or(d.raw_hash IS NOT NULL) AS reached,
@@ -299,7 +338,7 @@ def measure(anchor, before, after, v3, network, cache, m2=None):
                                          ELSE 'no_current_effective_body' END AS reason,count(*)
                               FROM report GROUP BY ALL
                         """).fetchall():
-                            removed_reasons[reason] += size
+                            year_removed[reason] += size
                 populations = [cohort, *m2_expected] if cohort == "v3" else [cohort]
                 for name in populations:
                     selection = f"SEMI JOIN {name} USING(sample_id)" if name in m2_expected else ""
@@ -314,7 +353,14 @@ def measure(anchor, before, after, v3, network, cache, m2=None):
                             dimensions = [("split", split)] if split else [("exchange", venue)] if venue else [
                                 ("overall", "all"), ("year", str(year))]
                             for dimension, key in dimensions:
-                                counts[(name, phase, dimension, key)].update(dict(zip(metrics, values, strict=True)))
+                                year_counts[(name, phase, dimension, key)].update(dict(zip(metrics, values, strict=True)))
+            result = dict(signature=signature, year=year, counts=list(year_counts.items()),
+                          gains=list(year_gains.items()), transitions=list(year_transitions.items()),
+                          gains_by_origin=list(year_gains_by_origin.items()), removed_reasons=year_removed,
+                          facts=list(year_used_facts))
+            if checkpoint:
+                write_json(checkpoint, result)
+            collect(result)
             print(f"Measured {year}", flush=True)
     for (cohort, phase, dimension, key), stats in counts.items():
         if cohort == "fixed" and dimension == "split" and stats["eligible"] != SPLIT_COUNTS[key]:
@@ -332,7 +378,7 @@ def measure(anchor, before, after, v3, network, cache, m2=None):
                     collection.add(value)
     return dict(before=base_m["text_version"], after=final_m["text_version"] if final_m else None,
                 anchor_sample_sha256=base_m["sample_manifest_sha256"],
-                v3_pool_sha256=file_hash(v3 / "pool.parquet") if v3 else None,
+                v3_pool_sha256=pool_hash,
                 m2_sample_lists_sha256=m2_inputs,
                 transition_counts={cohort: {key: v for (scope, key), v in transitions.items() if scope == cohort}
                                    for cohort in sorted({scope for scope, _ in transitions})},
@@ -352,11 +398,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("numeric", "before", "cache", "output"):
         parser.add_argument("--" + name, required=True, type=Path)
-    for name in ("after", "v3", "m2", "acquired"):
+    for name in ("after", "v3", "m2", "acquired", "progress"):
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
     acquired = read_json(args.acquired)["new_raw_hashes"] if args.acquired else []
-    write_json(args.output, measure(args.numeric, args.before, args.after, args.v3, acquired, args.cache, args.m2))
+    results = measure(args.numeric, args.before, args.after, args.v3, acquired, args.cache, args.m2, args.progress)
+    write_json(args.output, results)
 
 
 if __name__ == "__main__":

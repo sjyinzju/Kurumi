@@ -5,6 +5,8 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from kurumi.cn_text_corpus import Deduplicator, IdentityHistory, choose_spans, html_body, publication
 from kurumi.cn_text_facts import company_facts, fact_key, fragments, periodic_table, pick_facts, substantive, table_text
 from kurumi.cn_text_index import Selector, collected_rows, model_evidence
@@ -109,6 +111,63 @@ def test_annual_archive_stops_when_pages_repeat_the_same_original(tmp_path, monk
     receipt = read_json(tmp_path / "annual-SSE-603000.json")
     assert receipt["failure_reason"] == "archive_repeated_page"
     assert receipt["returned_count"] == 1
+
+
+def test_acquisition_interleaves_significant_events_and_exhausts_the_queue(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from acquire_cn_text_gaps import draw
+
+    titles = ("2025年年度报告", "2024年年度报告", "签订重大合同", "例行工作通报")
+    candidates = [(0, "2026-04-28", dict(kind="announcement", provider="CNINFO", exchange="SSE",
+                   symbol="603000", source_doc_id=str(n), source_url=f"https://source.test/{n}.pdf",
+                   published_raw="2026-04-28", title=title))
+                  for n, title in enumerate(titles)]
+    ordered = list(draw(candidates, {"announcement":None,"news":None}))
+    assert [r["title"] for r in ordered] == [titles[i] for i in (0,2,1,3)]
+
+
+def test_cached_connection_errors_do_not_defer_recovered_source(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from acquire_cn_text_gaps import acquire
+
+    rows = [dict(provider="CNINFO", ordinal=n) for n in range(7)]
+
+    def receipt(capture, row, source):
+        if row["ordinal"] < 6:
+            return dict(query_status="failed", failure_reason="ConnectionError", retrieved_at="2019-01-01T00:00:00+00:00")
+        return dict(query_status="ok", raw_hash="recovered", raw_ref=None, retrieved_at="2099-01-01T00:00:00+00:00")
+
+    monkeypatch.setattr("acquire_cn_text_gaps.body_receipt", receipt)
+    monkeypatch.setattr("acquire_cn_text_gaps.initial_document", lambda *args: {"parse_status": "ok"})
+    counts, recovered = acquire(None, rows, tmp_path, 1, set())
+    assert counts == {("CNINFO", "ConnectionError"): 6, ("CNINFO", "ok"): 1}
+    assert recovered == {"recovered"}
+
+
+def test_disclosure_mirror_requires_exact_company_date_and_revision(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from acquire_cn_eastmoney_disclosures import body_page, directory_record
+
+    day = date(2018, 4, 20)
+    official = {"title": "2017年年度报告（修订版）", "source_url": "https://official.test/report.pdf", "publisher": "甲公司"}
+    index = {"raw_ref": "index.json.gz", "raw_hash": "digest", "retrieved_at": "2026-11-29T00:00:00+00:00"}
+    row = {"art_code": "AN201804191126162537", "title_ch": "600108:甲公司2017年年度报告（修订版）",
+           "notice_date": "2018-04-20 00:00:00", "codes": [
+               {"ann_type": "A,SHA", "stock_code": "600108", "short_name": "甲公司"}]}
+    known = {("SSE", "600108", "2017年年度报告(修订版)"): {"official": official}}
+    match = directory_record(row, day, index, known)
+    assert match["published_raw"] == "2018-04-20" and match["index_hash"] == "digest"
+    assert directory_record(row | {"title_ch": "2017年年度报告"}, day, index, known) is None
+    assert directory_record(row, day + timedelta(days=1), index, known) is None
+    content = dict(art_code=row["art_code"], notice_title=row["title_ch"], notice_date=row["notice_date"],
+                   page_size=2, notice_content="完整段落", security=[{"stock": "600108"}])
+    assert body_page({"data": content}, match, 2) == (2, "完整段落")
+    with pytest.raises(ValueError, match="mirror_page_identity_or_structure_mismatch"):
+        body_page({"data": content | {"security": [{"stock": "600109"}]}}, match, 2)
+    with pytest.raises(ValueError, match="mirror_page_identity_or_structure_mismatch"):
+        body_page({"data": content | {"page_size": 3}}, match, 2)
+    with pytest.raises(ValueError, match="mirror_summary_not_original"):
+        body_page({"data": content | {"is_ai_summary": 1}}, match, 2)
 
 
 def test_old_codes_and_renamed_or_delisted_company_must_match_the_historical_date():
@@ -359,6 +418,36 @@ def test_truncated_pdf_clause_and_market_cap_lack_complete_evidence():
     pdf = "若尚未收到合同款项，预计损失约1.4亿元；如所有抵押资产全部无法使"
     assert not list(fragments(pdf, complete_prose=True))
     assert not substantive("而市值最高的为大恒科技，停牌前也不超过45亿元。")
+
+
+def test_announcement_recovers_period_and_amount_split_by_layout_within_page():
+    raw = ("债券自发行日起在深交所挂牌交易。2026 年\n\n"
+           "第一季度，债券因转股减少1,200 元，转股数量为146 股，剩余可转债余\n\n"
+           "额为379,070,200 元。")
+    spans = list(fragments(raw, complete_prose=True))
+    fact = next(span for span in spans if "146 股" in span[-1])
+    assert "2026 年第一季度" in fact[-1] and "余额为379,070,200 元" in fact[-1]
+    assert raw[fact[0]:fact[1]].startswith("2026 年")
+    crossed = raw.replace(" 年\n\n", " 年\f")
+    assert all("\f" not in crossed[start:end] for start, end, _, _ in fragments(crossed, complete_prose=True))
+
+
+def test_news_keeps_separate_named_statements_after_semicolons():
+    actors = {"甲方科技": "first", "乙方电子": "second", "丙方材料": "third"}
+
+    def mentions(text, day):
+        return sorted((at, at + len(name), actor, name)
+                      for name, actor in actors.items() if (at := text.find(name)) >= 0)
+
+    identity = SimpleNamespace(mentions=mentions, name_at=lambda instrument, day: None)
+    row = {"kind": "news", "document_class": "news", "title": "产业链企业动态"}
+    raw = ("甲方科技曾公开表示，为客户配套的零部件已按要求正常量产交付；"
+           "乙方电子称，与客户目前合作的主要产品为公司的自润滑轴承；"
+           "丙方材料在互动平台表示，公司的芯片已经应用到头部厂商。")
+    result = company_facts(row, raw, identity, date(2026, 5, 27), ())
+    assert set(result) == {("first", "甲方科技"), ("second", "乙方电子"), ("third", "丙方材料")}
+    assert all(name in spans[0][-1] and not any(other in spans[0][-1] for other in actors if other != name)
+               for (_, name), spans in result.items())
 
 
 def test_regulatory_and_audit_outcomes_with_no_amount_are_substantive():

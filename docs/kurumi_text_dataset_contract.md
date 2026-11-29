@@ -27,7 +27,7 @@ G0 和 GNA 保留无文本评价诊断。训练及推理条件分别记录。G0 
 
 PDF 按全页提取并保留原页边界。网络流超过 8 MiB 后转入非系统盘临时目录，完整提取和收据核验结束后立即删除。项目已有 PDF 在正文或缺口收据写入并重读后逐份删除。原件哈希、提取版本和处置状态进入收据。HTML 和原版文章 JSON 在内存提取，保留章节、段落、表格行列和脚注。正文用 UTF-8 内容哈希归并为单一文本对象。时点相近的转载在同一通道按发行人事实键去重，金额、否定、条件、更正和进展差异进入各自的事实键。联合输入按同一事实键去掉两路重合片段。
 
-部分提取的 PDF 保留 `partial` 状态及未核实页清单。其完整事实可从同一连续可读页区间选取，证据偏移、主体和时点逐项验收。受损页、跨越受损页的拼接及依据不足的 OCR 内容留供审计。短篇公司新闻在标题和正文共同确认同一企业时保留有直接事实或明确承接关系的段落。并列主体共享显式共同结果，交易对手或股份标的保留实际关系。
+部分提取的 PDF 保留 `partial` 状态及未核实页清单。其完整事实可从同一连续可读页区间选取，证据偏移、主体和时点逐项验收。同页断行的报告期间和金额短语可依据连续字符区间复原。受损页、跨越受损页的拼接及依据不足的 OCR 内容留供审计。短篇公司新闻在标题和正文共同确认同一企业时保留有直接事实或明确承接关系的段落。同段中各公司明确引述的独立事实按公司选段。并列主体共享显式共同结果，交易对手或股份标的保留实际关系。
 
 同一证据保存完整原句、字符偏移和页码。定期报告优先保留可靠的币种、单位、期间与表格行，以及经营解释和公司变化。更正、补充、终止、进展与原事件只有在同发行人和同公告主题可核时链接。独立审阅从原文抽取主要会计行和披露事实，在同一文档与样本上对照原方案、保守方案和压缩方案。分档收益、未来波动和真实标签均不进入选文。
 
@@ -76,11 +76,13 @@ $stagedText = & $pythonText -m kurumi.cn_text_index --numeric $anchorText @archi
 & $pythonText scripts/publish_cn_text_update.py --current $textDirectory --staged $stagedText --expected $priorManifest --verification "$workText/verify.json" --output "$workText/publication.json"
 ~~~
 
-增量采集使用 `scripts/acquire_cn_text_gaps.py`。队列优先处理完整定期报告、冻结样本的正文缺口和重要事件，随后继续处理其余已知目录。`--numeric` 按固定监督母集的真实无公告日期估计可补足样本，`--priority-samples` 接收冻结清单。可选试采数量由调用方指定，默认范围按已知来源收据续跑。巨潮跨日期区间发现页码重置时按日期拆分。沪深交易所目录使用 `scripts/acquire_cn_exchange_text.py`，上交所目录用于定位公告原件。证券时报使用 `kurumi.cn_text_sources STCN-paper --mobile-editions` 读取官方移动版，其他报纸读取原始电子报。
+增量采集使用 `scripts/acquire_cn_text_gaps.py`。队列在完整定期报告和重要事件间轮转，随后处理其余已知目录。`--numeric` 按固定监督母集的真实无公告日期估计可补足样本，`--priority-samples` 接收冻结清单。排序依次使用冻结样本可补足数、历史缺口及已知原件体积。可选试采数量由调用方指定，默认范围按已知来源收据续跑。巨潮跨日期区间发现页码重置时按日期拆分。沪深交易所目录使用 `scripts/acquire_cn_exchange_text.py`，上交所目录用于定位公告原件。证券时报使用 `kurumi.cn_text_sources STCN-paper --mobile-editions` 读取官方移动版，其他报纸读取原始电子报。
 
 `scripts/acquire_cn_sina_reports.py` 补充新浪年报存档中的可读原文。存档日期、证券代码、报告年度及修订标记与巨潮目录匹配，另验正文封面和财务正文。按日期精度时点入库，翻页依据实际文档 ID 检测重复。结构化 HTML 与预排版文字沿用同一正文对象和收据存储。
 
-完整性验收核对全文哈希、历史收据、证据偏移、逐月样本键和时点、通道预算、原生加载及缓存重放。覆盖比较用固定监督分母，另验 V3 及实际冻结清单。新增信息规则估计与独立语义审阅分别登记。固定事实对照使用 `scripts/review_cn_text_update.py --fixed-statistics docs/cn_text_current_stats.json` 中的原始锚点指纹。
+`scripts/acquire_cn_eastmoney_disclosures.py` 用东方财富公开正文镜像补齐巨潮目录中的缺口。公告标题含修订后缀、证券和日期需与巨潮独立匹配。完整正文的每页核对公告标识、标题、证券、日期、页数与重复页，收据保留按序页哈希。仅有日期的公告从次日起可用。
+
+完整性验收核对全文哈希、历史收据、证据偏移、逐月样本键和时点、通道预算、原生加载及缓存重放。覆盖比较用固定监督分母，另验 V3 及实际冻结清单。`scripts/measure_cn_text_update.py --progress` 可保存逐年结果，续跑前核对清单、覆盖口径和提取规则的哈希。新增信息规则估计与独立语义审阅分别登记。固定事实对照使用 `scripts/review_cn_text_update.py --fixed-statistics docs/cn_text_current_stats.json` 中的原始锚点指纹。
 
 ~~~python
 from kurumi.encoding_cache import EncodingCache
