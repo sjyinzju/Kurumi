@@ -12,7 +12,7 @@ import duckdb
 
 from compare_cn_text_evidence import benchmark, benchmark_ids, independent_anchors, quantiles
 from kurumi.cn_text_corpus import IdentityHistory
-from kurumi.cn_text_facts import company_facts, normal_literal
+from kurumi.cn_text_facts import company_facts, normal_literal, policy_template
 from kurumi.cn_text_index import LOOKBACK
 from kurumi.cn_text_sources import read_json, write_json
 from kurumi.karpo_numeric import KarpoNumericEncoder
@@ -88,7 +88,7 @@ def review(con, numeric, before, after, checkpoint, *, examples=None):
                             continue
                         parts = doc.get("input_parts") or doc["input_text"].split("\n", 2)[-1].splitlines()
                         for pos in fact_positions(doc, mask):
-                            if parts[pos] not in rendered:
+                            if parts[pos] not in rendered or doc["document_class"] == "periodic" and policy_template(parts[pos]):
                                 continue
                             fact = doc["evidence_keys"][pos]
                             duplicate += fact in observed

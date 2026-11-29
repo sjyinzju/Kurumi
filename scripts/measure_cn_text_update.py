@@ -12,7 +12,8 @@ from pathlib import Path
 import duckdb
 import pyarrow as pa
 
-from kurumi.cn_text_index import SPLIT_COUNTS, checked_anchor
+from kurumi.cn_text_index import LOOKBACK, SPLIT_COUNTS, checked_anchor
+from kurumi.cn_text_facts import ANNUAL_COLUMNS, policy_template
 from kurumi.cn_text_sources import file_hash, read_json, write_json
 from kurumi.numeric_loader import FINANCIALS
 from verify_cn_text import view
@@ -44,7 +45,9 @@ def classify(part, title, document_class):
     """Conservative evidence rubric. Unknown units or reporting periods remain unclassified."""
     concrete = bool(BUSINESS.search(part) and not TEMPLATE.search(part))
     match = REPORT_PERIOD.search(title) if document_class == "periodic" else None
-    if not match or not re.search(r"本报告期|本期金额|本期末|本季度|本年末", part) or re.search(r"美元|港币", part):
+    date_header = ANNUAL_COLUMNS.search(part)
+    if (not match or not (re.search(r"本报告期|本期金额|本期末|本季度|本年末", part)
+            or date_header and match[1] in date_header[0]) or re.search(r"美元|港币", part)):
         return concrete, []
     year, term = match.groups()
     period = date(int(year), *PERIOD[term])
@@ -87,12 +90,14 @@ def document_facts(con, name, directory, previous, network):
             else:
                 origin = "network" if raw in network else "local_recovery"
             for pos, (key, part) in enumerate(zip(keys, parts, strict=True)):
+                if family == "periodic" and policy_template(part):
+                    continue
                 novel, measures = classify(part, title, family)
                 records.append(dict(ref=ref, pos=pos, fact=key, issuer=issuer, source=source, mode=mode, family=family,
-                                    event=event, instance=instance, body=body, origin=origin, concrete=novel,
+                                    event=event, instance=instance, body=body, raw=raw, origin=origin, concrete=novel,
                                     measures=measures))
     schema = pa.schema([(c, pa.string()) for c in ("ref", "fact", "issuer", "source", "mode", "family", "event",
-                                                    "instance", "body", "origin")]
+                                                    "instance", "body", "raw", "origin")]
                        + [("pos", pa.int16()), ("concrete", pa.bool_()), ("measures", pa.list_(MEASUREMENT))])
     con.register(name, pa.Table.from_pylist(records, schema))
     return stored, original_ids
@@ -150,6 +155,8 @@ def measure_selected(con, directory, year, name, modern, precision, *, trace=Fal
 
 
 def novel_in_input(part, document, fundamentals):
+    if document["document_class"] == "periodic" and policy_template(part):
+        return False
     concrete, measures = classify(part, document["title"], document["document_class"])
     for measure in measures:
         visible = fundamentals.get(measure["field"])
@@ -183,6 +190,7 @@ def measure(anchor, before, after, v3, network, cache, m2=None):
     gains = Counter()
     transitions = Counter()
     gains_by_origin = Counter()
+    removed_reasons = Counter()
     used_facts = set()
     m2_expected = {}
     years = sorted({int(p.name[6:10]) for p in (before / "sample_text_index").glob("month=*")})
@@ -190,6 +198,10 @@ def measure(anchor, before, after, v3, network, cache, m2=None):
     with duckdb.connect(config=cfg) as con:
         old, previous = document_facts(con, "prior", before, (), ())
         new = document_facts(con, "updated", after, previous, network_hashes)[0] if after else None
+        if after:
+            view(con, "current_source_states", after / "documents/**/*.parquet",
+                 "raw_hash,available_at,published_local_day,document_class,parse_status,evidence_issuer_id,"
+                 "input_text is not null AS packed")
         view(con, "anchor_eligibility", numeric / "reports/training_samples.parquet")
         view(con, "securities", numeric / "reference/security_history.parquet", "instrument_id,exchange")
         if v3:
@@ -235,6 +247,9 @@ def measure(anchor, before, after, v3, network, cache, m2=None):
                 precision = 0.000005 if cohort == "fixed" else 0.005
                 measure_selected(con, before, year, "prior", old, precision)
                 if after:
+                    if cohort == "fixed":
+                        con.execute("""CREATE OR REPLACE TEMP TABLE old_sources AS
+                            SELECT DISTINCT sample_id,raw,issuer,asof_utc FROM selected""")
                     sources, used = measure_selected(con, after, year, "updated", new, precision, trace=cohort == "fixed")
                     used_facts.update(used)
                     for source, mode, origin, n, novel_n, refs in sources:
@@ -258,6 +273,26 @@ def measure(anchor, before, after, v3, network, cache, m2=None):
                         """).fetchall():
                             gains_by_origin[(origin, "company_gained")] += company_gain
                             gains_by_origin[(origin, "novel_gained")] += novel_gain
+                        for reason, size in con.execute(f"""
+                            WITH report AS (
+                                SELECT p.sample_id,bool_or(d.raw_hash IS NOT NULL) AS reached,
+                                       bool_or(d.parse_status='ok' AND d.available_at<=p.asof_utc) AS trusted,
+                                       bool_or(d.parse_status='ok' AND d.available_at<=p.asof_utc AND d.packed
+                                           AND d.evidence_issuer_id=p.issuer AND date_diff('day',d.published_local_day,
+                                               CAST(p.asof_utc+INTERVAL '8 hours' AS DATE)) BETWEEN 0 AND CASE d.document_class
+                                               WHEN 'news' THEN {LOOKBACK['company_news'] - 1}
+                                               WHEN 'event' THEN {LOOKBACK['event'] - 1}
+                                               ELSE {LOOKBACK['periodic'] - 1} END) AS had_excerpt
+                                FROM old_sources p JOIN updated_samples b USING(sample_id)
+                                LEFT JOIN current_source_states d ON d.raw_hash=p.raw
+                                WHERE NOT coalesce(b.company,false) GROUP BY p.sample_id
+                            ) SELECT CASE WHEN had_excerpt THEN 'available_excerpt_unselected'
+                                         WHEN trusted THEN 'no_target_excerpt'
+                                         WHEN reached THEN 'blocked_by_quality_or_time'
+                                         ELSE 'no_current_effective_body' END AS reason,count(*)
+                              FROM report GROUP BY ALL
+                        """).fetchall():
+                            removed_reasons[reason] += size
                 for phase in ("prior", "updated") if after else ("prior",):
                     flags = ",".join(f"count(*) FILTER({key})" for key in ("compatible", "industry_compatible", *labels))
                     q = con.execute(f"""
@@ -294,6 +329,7 @@ def measure(anchor, before, after, v3, network, cache, m2=None):
                 gained_samples_by_origin=[dict(origin=origin, company=gains_by_origin[(origin, "company_gained")],
                                                novel=gains_by_origin[(origin, "novel_gained")])
                                           for origin in sorted({key for key, _ in gains_by_origin})],
+                former_company_only_by_reason=dict(removed_reasons),
                 strata=[dict(cohort=a, revision=b, dimension=c, group=d, **v)
                         for (a, b, c, d), v in sorted(counts.items())],
                 source_use=[dict(source=a, modality=b, origin=c, unique_bodies=len(v[0]), identified_event_groups=len(v[1]),

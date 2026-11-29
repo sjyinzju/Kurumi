@@ -57,17 +57,28 @@ ROLE_ACTION = re.compile(r"立案|调查|处罚|罚款|处以|责令|起诉|被�
 SHARED_ROLE = re.compile(r"^\s*(?:与|同|及|和|、)\s*$")
 UNSAFE_COLUMNS = re.compile(r"[\u3400-\u9fff] {3,}[\u3400-\u9fff]|\d {3,}[-+−]?\d")
 CLAUSE_END = re.compile(r"[。！？][”’」』）)]*$")
-METRIC_ROW = re.compile(r"^\s*(?:营业(?:总)?收入|归属于.{0,24}(?:净利润|权益)|扣除.{0,24}净利润|"
-                        r"经营活动.{0,12}现金流|(?:总)?资产(?:总计|总额)?|负债(?:合计|总计|总额)?|"
-                        r"(?:加权平均)?净资产(?:收益率)?|[基本稀释]{2}每股收益|销售毛利率)"
-                        r"[^\d\n\f]{0,32}(?:[ \t]{2,}|\|)\s*[-−+]?\d[^\n\f]*$")
+METRIC_NAME = (r"(?:营业(?:总)?收入|归属于.{0,24}(?:净利润|权益)|扣除.{0,24}净利润|"
+               r"经营活动.{0,12}现金流|(?:总)?资产(?:总计|总额)?|负债(?:合计|总计|总额)?|"
+               r"(?:加权平均)?净资产(?:收益率)?|[基本稀释]{2}每股收益|销售毛利率)")
+METRIC_ROW = re.compile(r"^\s*" + METRIC_NAME + r"[^\d\n\f]{0,32}(?:[ \t]{2,}|\|)\s*[-−+]?\d[^\n\f]*$")
+WRAPPED_METRIC_NAME = re.compile(r"^\s*" + METRIC_NAME + r"\s*(?:[（(](?:万)?元[）)])?\s*$")
+WRAPPED_METRIC_VALUES = re.compile(r"^\s*[-−+]?\d[\d,.+%−-]*(?:\s{2,}|\s*\|\s*)[-−+]?\d")
 PERIOD_COLUMNS = re.compile(r"本报告期|本季度|本期金额|本期发生额|年初至报告期末|本期末|本报告期末|本年末")
+ANNUAL_COLUMNS = re.compile(r"^[ \t]*(?:项目[ \t|]+)?20\d{2}[ \t]*年(?=.*(?:[ \t]{2,}|\|)[ \t]*20\d{2}[ \t]*年)", re.M)
 MONEY_UNIT = re.compile(r"[（(](?:(?:人民币|美元|港币)?(?:亿|万|千)?元)[）)]|"
                         r"单位\s*[:：]\s*(?:(?:亿|万|千)?元|人民币|美元|港币)")
 TABLE_NUMBER = re.compile(r"(?<![\d.])[-−+]?\d[\d,]*(?:\.\d+)?%?")
 CHINESE_WRAP = re.compile(r"(?<=[\u3400-\u9fff])\s*\n\s*(?=[\u3400-\u9fff])")
 DISCLOSED_OUTCOME = re.compile(r"(?:予以|采取|决定)[^。；]{0,28}(?:公开谴责|通报批评|监管警示|公开认定)|"
                                r"(?:出具|发表)[^。；]{0,34}(?:无保留意见|保留意见|否定意见|无法表示意见)")
+ACCOUNTING_POLICY = re.compile(
+    r"(?:在(?:租赁开始日|判断金融资产转移)|合同中存在可变对价|预期信用损失[，,]?(?:是指|指)|"
+    r"金融资产转移不满足终止确认条件|在初始确认日发生违约|"
+    r"继续涉入被转移金融资产|金融工具信用风险自初始确认|"
+    r"设定受益计划产生的服务成本|持续经营损益和终止经营损益|终止经营的减值损失和转回金额)"
+)
+OCCURRED = re.compile(r"本报告期|报告期内|本期实际|(?:20\d{2}年)?\d{1,2}月\d{1,2}日|截至|"
+                      r"已(?:签订|收到|支付|发生|取得|完成|确认|终止|转让)")
 
 
 def normal_literal(text):
@@ -88,13 +99,25 @@ def substantive(text):
                 and not (PROCEDURAL.search(text) and not QUANTITY.search(text)))
 
 
+def policy_template(text):
+    return bool(ACCOUNTING_POLICY.search(text)) and not OCCURRED.search(text)
+
+
 def prose_text(literal):
     return SPACE.sub(" ", CHINESE_WRAP.sub("", literal)).strip()
 
 
 def table_text(literal):
-    return "\n".join(re.sub(r"[ \t]{2,}|\t", " | ", line.strip())
-                     for line in re.split(r"[\n\f]", literal) if line.strip())
+    rows = []
+    for line in re.split(r"[\n\f]", literal):
+        if not line.strip():
+            continue
+        normalized = re.sub(r"[ \t]{2,}|\t", " | ", line.strip())
+        if rows and WRAPPED_METRIC_NAME.fullmatch(rows[-1]) and WRAPPED_METRIC_VALUES.match(line):
+            rows[-1] += " | " + normalized
+        else:
+            rows.append(normalized)
+    return "\n".join(rows)
 
 
 def fragments(body, *, complete_prose):
@@ -124,6 +147,7 @@ def fragments(body, *, complete_prose):
 def periodic_table(body):
     """Keep contiguous, interpretable rows and their printed column and currency context."""
     header = None
+    wrapped = False
     start = end = 0
     page = start_page = 1
     for line in re.finditer(r"[^\n\f]+|\f", body):
@@ -131,8 +155,9 @@ def periodic_table(body):
         if literal == "\f":
             page += 1
             continue
-        has_header = bool(PERIOD_COLUMNS.search(literal) and not METRIC_ROW.fullmatch(literal)
-                          and ("|" in literal or re.search(r"\s{2,}\S|上年同期|上期", literal)))
+        has_header = bool(ANNUAL_COLUMNS.match(literal) or (PERIOD_COLUMNS.search(literal)
+                          and not METRIC_ROW.fullmatch(literal)
+                          and ("|" in literal or re.search(r"\s{2,}\S|上年同期|上期", literal))))
         if has_header:
             if end:
                 yield start, end, start_page, table_text(body[start:end])
@@ -141,13 +166,22 @@ def periodic_table(body):
             units = list(MONEY_UNIT.finditer(prefix))
             unit_line = max(prefix.rfind(separator, 0, units[-1].start()) for separator in ("\n", "\f")) + 1 if units else len(prefix)
             header = (line.start() - len(prefix) + unit_line, line.end(), page)
+            wrapped = False
             continue
-        if header and METRIC_ROW.fullmatch(literal) and len(TABLE_NUMBER.findall(literal)) >= 2:
+        if header and WRAPPED_METRIC_NAME.fullmatch(literal):
+            wrapped = True
+            continue
+        combined = wrapped and WRAPPED_METRIC_VALUES.match(literal)
+        wrapped = False
+        if header and (METRIC_ROW.fullmatch(literal) or combined) and len(TABLE_NUMBER.findall(literal)) >= 2:
             if not end:
                 start, header_end, start_page = header
                 if line.start() - header_end > 160 or not MONEY_UNIT.search(body[start:line.end()]):
                     header = None
                     continue
+            end = line.end()
+            continue
+        if end and MONEY_UNIT.fullmatch(literal.strip()):
             end = line.end()
             continue
         if end and re.match(r"^\s*(?:注\s*[:：]|说明\s*[:：])", literal):
@@ -253,6 +287,8 @@ def company_facts(row, body, identity, day, relations):
     previous = title_actors if len(title_actors) == 1 else ()
     previous_end = 0
     for span in fragments(body, complete_prose=row["kind"] == "announcement"):
+        if row["document_class"] == "periodic" and policy_template(span[-1]):
+            continue
         if row["kind"] == "announcement":
             instrument, name = issuer_link[0][1], row.get("publisher")
             # The original disclosure identifies its reporting issuer. Do not count an unrelated actor's news.
@@ -308,10 +344,10 @@ def pick_facts(row, spans, issuer, name, budget, profile):
         if key in seen:
             continue
         seen.add(key)
-        table = row["document_class"] == "periodic" and " | " in text and bool(PERIOD_COLUMNS.search(text))
+        table = row["document_class"] == "periodic" and " | " in text and bool(PERIOD_COLUMNS.search(text) or ANNUAL_COLUMNS.search(text))
         explicit = bool(QUANTITY.search(text))
         opening = number < 3 and span[0] < 3_500 and explicit
-        priority = (not table, bool(PROTECTION.search(text)), opening, explicit, min(len(ECONOMIC.findall(text)), 3))
+        priority = (opening and not table, table, bool(PROTECTION.search(text)), explicit, min(len(ECONOMIC.findall(text)), 3))
         candidates.append((priority, span, key))
     # Only useful passages are tokenized, and batching bounding both work and memory keeps large PDFs cheap.
     ranked = sorted(candidates, key=lambda x: (x[0], -x[1][0]), reverse=True)[:96]

@@ -161,6 +161,27 @@ def test_late_table_keeps_continued_page_rows_and_note():
     assert "-2.4 | 10.0" in rendered and "已追溯调整" in rendered
 
 
+def test_annual_table_reconnects_wrapped_metric_and_keeps_currency():
+    raw = ("主要指标\n2021 年              2020 年         本年比上年增减      2019 年\n"
+           "营业收入（元）           200.50           180.50             11.08%      220.00\n"
+           "归属于上市公司股东的净利润\n"
+           "                           -8.00            16.10            -149.69%      22.10\n"
+           "（元）\n注：2020 年为追溯调整金额。")
+    start, end, _, text = next(periodic_table(raw))
+    assert "2021 年 | 2020 年" in text and "营业收入（元） | 200.50 | 180.50" in text
+    assert "归属于上市公司股东的净利润 | -8.00 | 16.10 | -149.69%" in text
+    assert "追溯调整金额" in text and text == table_text(raw[start:end])
+
+
+def test_periodic_template_filter_keeps_specific_disclosures():
+    from kurumi.cn_text_facts import policy_template
+
+    assert policy_template("合同中存在可变对价的，公司按期望值确定对价。")
+    assert policy_template("预期信用损失是指按风险加权的信用损失。")
+    assert not policy_template("报告期内收到客户违约赔偿金，营业外收入上升。")
+    assert not policy_template("本报告期终止经营的减值损失和转回金额合计为人民币400万元。")
+
+
 def test_two_carriers_share_fact_key_without_collapsing_revision_or_units():
     def same_issuer(text):
         return fact_key("issuer", "甲方科技", text)
