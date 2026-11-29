@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import stat
@@ -35,7 +36,52 @@ COMMIT = re.compile(r"[a-f0-9]{40}\Z")
 ALLOWED_SUFFIXES = {".json", ".jsonl", ".safetensors", ".zlib", ".distcp", ".pt", ".txt", ".md"}
 BENCHMARK_SUFFIXES = {".json", ".jsonl", ".parquet", ".csv", ".txt", ".md"}
 MODEL_FILES = {"manifest.json", "lora.safetensors", "readout.safetensors", "probe.plan.zlib", "probe.json"}
-VALIDATION_NAMES = ("m1-baseline", "update-002500", "update-005000", "update-007500")
+ORIGINAL_VALIDATION_UPDATES = (2500, 5000, 7500)
+RESCHEDULED_VALIDATION_UPDATES = (2500, 4800, 7500)
+VALIDATION_SCHEDULE = "provenance/validation-schedule.json"
+
+
+def completed_validation(progress, *, expected=None):
+    """Check the planned schedule and select a candidate from its three measured boundaries."""
+    planned = tuple(progress.get("planned_updates", ORIGINAL_VALIDATION_UPDATES))
+    if (planned not in (ORIGINAL_VALIDATION_UPDATES, RESCHEDULED_VALIDATION_UPDATES)
+            or any(type(update) is not int for update in planned)
+            or expected is not None and list(planned) != expected):
+        raise ValueError("Training validation schedule does not match the completion evidence")
+    results = [progress["baseline"], *progress["candidates"]]
+    names = ("m1-baseline", *(f"update-{step:06d}" for step in planned))
+    if ([(row["update"], row["checkpoint"]) for row in results] != list(zip((0, *planned), names, strict=True))
+            or any(row["originals"] != 3000 for row in results)
+            or any(type(row.get("original_weighted_score")) not in (float, int)
+                   or not math.isfinite(row["original_weighted_score"]) for row in results[1:])):
+        raise ValueError("Incomplete fixed validation schedule")
+    best = min(results[1:], key=lambda row: (row["original_weighted_score"], row["update"]))
+    if progress["best"] is None or progress["best"]["checkpoint"] != best["checkpoint"]:
+        raise ValueError("Best validation pointer differs from measured scores")
+    return planned, names, results, best
+
+
+def checked_reschedule(path, run_id, planned, identity, checkpoint_hashes):
+    if planned != RESCHEDULED_VALIDATION_UPDATES:
+        if path.is_file():
+            raise ValueError("Official results ignored their reschedule record")
+        return None
+    if not path.is_file():
+        raise ValueError("Update 4800 requires its sealed validation reschedule record")
+    record = read_json(path)
+    identity_hash = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    step = record["source_step"]
+    if (record["run_id"] != run_id or record["previous_updates"] != [0, *ORIGINAL_VALIDATION_UPDATES]
+            or record["validation_updates"] != [0, *planned] or record["requested_update"] != 4800
+            or record["release_authorized"] is not False or record["training_identity_sha256"] != identity_hash
+            or record["training_code_commit"] != identity["code_commit"]
+            or not SHA256.fullmatch(record["runtime_trainer_sha256"])
+            or type(step) is not int or not 2500 < step < 4800
+            or type(record["source_cursor"]) is not int or record["source_cursor"] < 0
+            or not SHA256.fullmatch(record["source_checkpoint_meta_sha256"])
+            or checkpoint_hashes.get(f"checkpoints/step-{step:08d}/meta.json") != record["source_checkpoint_meta_sha256"]):
+        raise ValueError("Validation reschedule does not bind the prior sealed checkpoint and training identity")
+    return record
 
 
 def now():
@@ -313,21 +359,31 @@ def publish_final(api, args, state, checkpoint_files_by_step, checkpoint_hashes)
         raise ValueError("training seal repeats an artifact path")
     sealed_checkpoints = {name for name in seal["files"] if name.startswith("checkpoints/")}
     files = scoped_files(run, (name for name in seal["files"] if name not in sealed_checkpoints))
+    summary = read_json(same_run_path(run, "provenance/summary.json"))
+    planned, names, _, best = completed_validation(summary["validation"], expected=seal.get("validation_updates"))
+    validation_names = {name.split("/")[1] for name in files if name.startswith("validation/")}
+    if validation_names != set(names):
+        raise ValueError("Sealed training validation outputs differ from the planned schedule")
     required = {f"model/{name}" for name in MODEL_FILES} | {"logs/training.jsonl", "provenance/summary.json"}
-    for name in VALIDATION_NAMES:
+    for name in names:
         required |= {f"validation/{name}/predictions.jsonl", f"validation/{name}/validation.json"}
-        if name != VALIDATION_NAMES[0]:
-            required |= {f"validation/{name}/{weight}" for weight in ("lora.safetensors", "readout.safetensors")}
+        if name != names[0]:
+            required |= {f"validation/{name}/{file}" for file in MODEL_FILES - {"probe.plan.zlib", "probe.json"}}
     if not required <= files.keys():
         raise ValueError(f"training seal lacks mandatory artifacts: {sorted(required - files.keys())}")
     archived = set().union(*checkpoint_files_by_step.values())
     if archived != sealed_checkpoints or sealed_checkpoints != checkpoint_hashes.keys():
         raise ValueError("training seal and closed recovery snapshots disagree")
-    if not {seal["best_step_directory"], "step-00007500"} <= checkpoint_files_by_step.keys():
-        raise ValueError("training seal misses the best or final recovery step")
+    if (seal["best_step_directory"] != f"step-{best['update']:08d}"
+            or not {f"step-{step:08d}" for step in planned} <= checkpoint_files_by_step.keys()):
+        raise ValueError("training seal misses validated recovery checkpoints")
     manifest = read_json(files["model/manifest.json"])
-    if manifest["checkpoint"] != seal["best_checkpoint"] or seal["best_checkpoint"] not in VALIDATION_NAMES[1:]:
+    if manifest["checkpoint"] != seal["best_checkpoint"] or seal["best_checkpoint"] != best["checkpoint"]:
         raise ValueError("best model manifest and training seal disagree")
+    if planned == RESCHEDULED_VALIDATION_UPDATES and VALIDATION_SCHEDULE not in files:
+        raise ValueError("Training seal omits its validation reschedule provenance")
+    checked_reschedule(run / VALIDATION_SCHEDULE, args.run_id, planned, manifest["identity"],
+                       {name: identity[1] for name, identity in checkpoint_hashes.items()})
     identities = {name: digests(path) for name, path in files.items()}
     files.update(dict.fromkeys(sealed_checkpoints))
     identities.update(checkpoint_hashes)
@@ -352,6 +408,7 @@ def publish_final(api, args, state, checkpoint_files_by_step, checkpoint_hashes)
         "repo_id": REPO, "run_id": args.run_id, "best_checkpoint": seal["best_checkpoint"],
         "model_manifest_sha256": identities["model/manifest.json"][1],
         "data_archive_sha256": ARCHIVES["data"][1], "assets": state["assets"],
+        "validation_updates": list(planned),
         "sha256sums_sha256": digests(checksum)[1], "required_files": len(files),
     }
     files["SHA256SUMS"] = checksum

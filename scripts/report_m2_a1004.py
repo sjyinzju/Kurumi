@@ -10,6 +10,8 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
+from m2_hf_artifacts import VALIDATION_SCHEDULE, checked_reschedule, completed_validation
+
 BENCHMARKS = {
     "finben_bigdata": ("FinBen BigData", 1472),
     "finben_acl": ("FinBen ACL", 3720),
@@ -260,14 +262,16 @@ def verified_training(root, run_id, publication):
     windows = training_windows(root / "logs/training.jsonl")
     validation = []
     best = {}
+    schedule = None
     if summary:
         require(manifest and summary["model_manifest_sha256"] == sha256(manifest_file),
                 "Training summary differs from frozen model manifest")
         progress = summary["validation"]
-        validation = [progress["baseline"], *progress["candidates"]]
-        require([item["update"] for item in validation] == [0, 2500, 5000, 7500]
-                and all(item["originals"] == 3000 for item in validation), "Incomplete fixed validation schedule")
-        best = min(validation[1:], key=lambda item: (item["original_weighted_score"], item["update"]))
+        plan, _, validation, best = completed_validation(progress, expected=complete.get("validation_updates"))
+        schedule_path = root / VALIDATION_SCHEDULE
+        if schedule_path.is_file():
+            require(hashes.get(VALIDATION_SCHEDULE) == sha256(schedule_path), "HF validation reschedule checksum changed")
+        schedule = checked_reschedule(schedule_path, run_id, plan, manifest["identity"], hashes)
         require(best["checkpoint"] == manifest["checkpoint"] == progress["best"]["checkpoint"]
                 and summary["best_originals"] == best["update"] * 8, "Frozen candidate selection differs")
         if complete:
@@ -287,6 +291,7 @@ def verified_training(root, run_id, publication):
         topo = content.partition("GPU topology\n")[2].partition("\nDisk and architecture")[0]
         topology = [line for line in topo.splitlines() if re.match(r"\s*GPU\d+\s", line)]
     return {"summary": summary, "identity": identity, "best": best, "profile": profile, "transition": transition,
+            "validation_schedule": schedule,
             "followup": followup, "training_commit": publication.get("hf_complete_commit"),
             "gpu": gpu, "topology": topology}, windows, validation
 
@@ -661,6 +666,9 @@ def training_report(lines, data, windows, validation, operations):
         if followup:
             followup_report(lines, transition, followup, windows, data.get("training_commit"))
     if validation:
+        if schedule := data.get("validation_schedule"):
+            lines.append(f"- 中间正式验证调整至第 {schedule['requested_update']:,} 次更新，"
+                         f"调整基于第 {schedule['source_step']:,} 次更新封存检查点。正式训练身份保持原样。")
         validation_report(lines, validation, data["best"])
 
 

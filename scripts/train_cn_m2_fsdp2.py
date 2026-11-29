@@ -20,7 +20,7 @@ import torch
 import torch.distributed as dist
 import torch.distributed.checkpoint as dcp
 from kurumi.cn_efficiency_init import validate_frozen_m1, validate_output_path, verify_original_model
-from kurumi.cn_efficiency_m2 import record_validation, validate_m2_initializer, validation_progress
+from kurumi.cn_efficiency_m2 import _run_hash, export_frozen_m2, record_validation, validate_m2_initializer, validation_progress
 from kurumi.cn_m2_fsdp2 import build_sharded_model, gather_export_state, verify_first_gradients
 from kurumi.m2_resume import reconcile_execution, record_verified_restore
 from kurumi.m2_selection import STATE_FIELDS
@@ -314,11 +314,78 @@ def append_log(out, record):
 
 
 
+
+def rescheduled_boundaries(args, identity, boundaries, previous):
+    ledger = args.output / "provenance" / "validation-schedule.json"
+    if not ledger.is_file():
+        return boundaries
+    plan = json.loads(ledger.read_bytes())
+    source = args.output / "checkpoints" / f"step-{plan['source_step']:08d}"
+    meta = json.loads((source / "meta.json").read_bytes())
+    expected = {"run_id": identity["train_run_id"], "step": plan["source_step"]}
+    ready = json.loads((source / "READY.json").read_bytes())
+    if (
+        not args.resume or args.profile_keep is not None or previous is None or previous < source
+        or boundaries != [0, 2500, 5000, 7500]
+        or plan["previous_updates"] != boundaries or plan["validation_updates"] != [0, 2500, 4800, 7500]
+        or plan["requested_update"] != 4800 or plan["release_authorized"] is not False
+        or plan["run_id"] != identity["train_run_id"] or plan["training_identity_sha256"] != _run_hash(identity)
+        or plan["training_code_commit"] != identity["code_commit"] or plan["runtime_trainer_sha256"] != sha256(Path(__file__))
+        or not 2500 < plan["source_step"] < 4800 or ready != expected
+        or sha256(source / "meta.json") != plan["source_checkpoint_meta_sha256"]
+        or meta["identity"] != identity or meta["step"] != plan["source_step"]
+        or meta["cursor"] != plan["source_cursor"] or meta["schedule"]["last_epoch"] != meta["step"]
+    ):
+        raise ValueError("Validation reschedule disagrees with the closed source or unchanged training identity")
+    return plan["validation_updates"]
+
+
+def export_intermediate(args, view, native, model, adapters, identity, rank, step):
+    portable, readout = gather_export_state(model, adapters)
+    parent = args.output / "milestones"
+    milestone = parent / f"step-{step:08d}"
+    checkpoint = args.output / "checkpoints" / f"step-{step:08d}"
+    meta_sha = sha256(checkpoint / "meta.json")
+    expected = {"run_id": identity["train_run_id"], "step": step}
+    if json.loads((checkpoint / "READY.json").read_bytes()) != expected:
+        raise ValueError("The intermediate export requires the exact closed update")
+    if milestone.is_dir():
+        ready = json.loads((milestone / "READY.json").read_bytes())
+        if any(ready.get(key) != value for key, value in (expected | {"checkpoint_meta_sha256": meta_sha}).items()):
+            raise ValueError("Existing intermediate model belongs to a different recovery point")
+        return portable, readout
+    if rank == 0:
+        parent.mkdir(exist_ok=True)
+    dist.barrier()
+    if rank == 0:
+        with TemporaryDirectory(prefix=f".step-{step:08d}-", dir=parent) as temp:
+            stage = Path(temp) / "milestone"
+            stage.mkdir()
+            folder = stage / "model"
+            export_frozen_m2(folder, identity["train_run_id"], identity, step, portable, readout, None)
+            model_probe(view, native, model, folder)
+            files = {path.relative_to(stage).as_posix(): sha256(path) for path in sorted(folder.iterdir())}
+            write_json(stage / "READY.json", expected | {
+                "state": "INTERMEDIATE_READY", "release_authorized": False,
+                "checkpoint_meta_sha256": meta_sha, "model_manifest_sha256": files["model/manifest.json"],
+                "files_sha256": files,
+            })
+            stage.rename(milestone)
+    else:
+        model_probe(view, native, model, None)
+    dist.barrier()
+    return portable, readout
+
+
 def record_boundary(args, view, native, model, adapters, identity, rank, width, accumulation,
-                    metadata, step, *, baseline_identity=None):
+                    metadata, step, boundaries, *, baseline_identity=None):
     started = time.monotonic()
+    intermediate = step == 4800 and boundaries[2] == 4800
+    if intermediate:
+        portable, readout = export_intermediate(args, view, native, model, adapters, identity, rank, step)
     rows, metrics = evaluate(view, native, model, rank, width, accumulation, metadata)
-    portable, readout = gather_export_state(model, adapters) if step else (None, None)
+    if not intermediate:
+        portable, readout = gather_export_state(model, adapters) if step else (None, None)
     probe_dir = args.output / "provenance" / f"probe-{step:08d}"
     if rank == 0:
         probe_dir.mkdir(exist_ok=True)
@@ -329,7 +396,12 @@ def record_boundary(args, view, native, model, adapters, identity, rank, width, 
                 write({key: value for key, value in row.items() if not key.startswith("_")})
             return metrics
         record_validation(args.output, identity, step, portable, readout, write_predictions)
-        progress = validation_progress(args.output, identity, (2500, 5000, 7500), step,
+        if intermediate:
+            early = args.output / "milestones" / f"step-{step:08d}" / "model" / "manifest.json"
+            scored = args.output / "validation" / f"update-{step:06d}" / "manifest.json"
+            if json.loads(early.read_bytes())["weights"] != json.loads(scored.read_bytes())["weights"]:
+                raise ValueError("A100 validation and GB10 intermediate weights differ")
+        progress = validation_progress(args.output, identity, boundaries[1:], step,
                                        baseline_identity=baseline_identity)
         append_log(args.output, {
             "kind": "validation", "step": step, "seconds": time.monotonic() - started,
@@ -384,9 +456,9 @@ def prepare_output(args, identity, rank, view, device):
     return plan[0]
 
 
-def finalize(args, identity, totals, *, baseline_identity=None):
+def finalize(args, identity, totals, boundaries, *, baseline_identity=None):
     out = args.output
-    progress = validation_progress(out, identity, (2500, 5000, 7500), 7500,
+    progress = validation_progress(out, identity, boundaries[1:], 7500,
                                    baseline_identity=baseline_identity)
     best = progress["best"]
     model = out / "model"
@@ -414,7 +486,7 @@ def finalize(args, identity, totals, *, baseline_identity=None):
     write_json(out / "TRAINING_COMPLETE.json", {
         "run_id": identity["train_run_id"], "best_checkpoint": best["checkpoint"],
         "best_step_directory": f"step-{best['update']:08d}",
-        "data_archive_sha256": DATA_ARCHIVE_SHA, "files": files,
+        "data_archive_sha256": DATA_ARCHIVE_SHA, "files": files, "validation_updates": list(boundaries[1:]),
     })
 
 
@@ -441,14 +513,14 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
             first_paired_update = step + 1
     if step == total:
         if rank == 0:
-            finalize(args, identity, totals, baseline_identity=baseline_identity)
+            finalize(args, identity, totals, boundaries, baseline_identity=baseline_identity)
         return
     if step == 0 and args.profile_keep is None:
-        record_boundary(args, view, native, model, adapters, identity, rank, width, accumulation, metadata, 0)
+        record_boundary(args, view, native, model, adapters, identity, rank, width, accumulation, metadata, 0, boundaries)
     if (paired_formal and step in boundaries[1:]
             and not (out / "validation" / f"update-{step:06d}" / "validation.json").is_file()):
         record_boundary(args, view, native, model, adapters, identity, rank, width, accumulation,
-                        metadata, step, baseline_identity=baseline_identity)
+                        metadata, step, boundaries, baseline_identity=baseline_identity)
     model.train()
     model.packed.train()
     if args.profile_keep is not None:
@@ -547,9 +619,10 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
                                  "lr": scheduler.get_last_lr(), "first_gradient_norms": first_norms})
             window.zero_()
             start_step = step
-        if boundary and not first_paired_save:
+        checkpoint_first = first_paired_save or step == boundaries[2] == 4800
+        if boundary and not checkpoint_first:
             record_boundary(args, view, native, model, adapters, identity, rank, width, accumulation,
-                            metadata, step, baseline_identity=baseline_identity)
+                            metadata, step, boundaries, baseline_identity=baseline_identity)
         if save:
             peaks = peak_memory(device)
             if paired_formal and peaks["minimum_headroom_bytes"] < 3 * 2 ** 30:
@@ -559,9 +632,9 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
                 totals[key] = min(existing, value) if key == "minimum_headroom_bytes" else max(existing, value)
             snapshot(out, model, optimizer, scheduler, identity, rank, device, step, cursor, totals)
             last_save = time.monotonic()
-        if boundary and first_paired_save:
+        if boundary and checkpoint_first:
             record_boundary(args, view, native, model, adapters, identity, rank, width, accumulation,
-                            metadata, step, baseline_identity=baseline_identity)
+                            metadata, step, boundaries, baseline_identity=baseline_identity)
         if measure or save:
             window_start = time.monotonic()
         if stop or step == stop_at:
@@ -639,7 +712,7 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
     if totals["effective_tokens"] != 171_897_552:
         raise ValueError(f"Sealed effective token total differs: {totals['effective_tokens']}")
     if rank == 0:
-        finalize(args, identity, totals, baseline_identity=baseline_identity)
+        finalize(args, identity, totals, boundaries, baseline_identity=baseline_identity)
 
 
 def parse_args():
@@ -749,6 +822,7 @@ def main():
         if args.resume and (args.output / "TRAINING_COMPLETE.json").is_file():
             return
         resume_plan = prepare_output(args, identity, rank, view, device)
+        boundaries = rescheduled_boundaries(args, identity, boundaries, resume_plan[0])
         random.seed(cfg["seed"] + rank)
         np.random.seed(cfg["seed"] + rank)
         torch.manual_seed(cfg["seed"] + rank)

@@ -56,7 +56,8 @@ def artifact(tmp_path, report):
     first_restore = put(report.TRANSITION_FILES[2], {"step": 1, "cursor": 7, "original_identity_sha256": original_hash,
                                                      "active_identity_sha256": report.identity_hash(prior)})
 
-    def finish(followup=True, active_manifest=None, broken_inventory=False, wrong_candidate=False, paired=False):
+    def finish(followup=True, active_manifest=None, broken_inventory=False, wrong_candidate=False, paired=False,
+               middle=5000, reschedule=True):
         active = deepcopy(prior)
         witnesses = [first]
         if followup:
@@ -102,16 +103,29 @@ def artifact(tmp_path, report):
             put(report.FOLLOWUP_FILES[2], {"step": 101, "cursor": 807, "original_identity_sha256": original_hash,
                                           "active_identity_sha256": report.identity_hash(active),
                                           "predecessor_identity_sha256": report.identity_hash(prior)})
+        planned = (2500, middle, 7500)
+        if middle == 4800 and reschedule:
+            source = checkpoint(4785)
+            witnesses.append(source)
+            put("provenance/validation-schedule.json", {
+                "run_id": "m2-test", "previous_updates": [0, 2500, 5000, 7500], "validation_updates": [0, *planned],
+                "requested_update": 4800, "release_authorized": False, "training_identity_sha256": report.identity_hash(active),
+                "training_code_commit": active["code_commit"], "runtime_trainer_sha256": "f" * 64,
+                "source_step": 4785, "source_cursor": source["cursor"],
+                "source_checkpoint_meta_sha256": source["checkpoint_files_sha256"]["meta.json"],
+            })
         candidates = [
             {"checkpoint": f"update-{step:06d}", "update": step, "originals": 3000,
              "identity_sha256": report.identity_hash(prior if wrong_candidate else active),
-             "original_weighted_score": float(step)}
-            for step in (2500, 5000, 7500)
+             "original_weighted_score": 0.0 if step == 4800 else float(step)}
+            for step in planned
         ]
-        model_hash = put("model/manifest.json", {"train_run_id": "m2-test", "checkpoint": "update-002500",
+        best = min(candidates, key=lambda item: item["original_weighted_score"])
+        model_hash = put("model/manifest.json", {"train_run_id": "m2-test", "checkpoint": best["checkpoint"],
                                                 "identity": active_manifest or active})
-        put("provenance/summary.json", {"model_manifest_sha256": model_hash, "best_originals": 20000,
-                                        "validation": {"baseline": baseline, "candidates": candidates, "best": candidates[0]}})
+        put("provenance/summary.json", {"model_manifest_sha256": model_hash, "best_originals": best["update"] * 8,
+                                        "validation": {"planned_updates": list(planned), "baseline": baseline,
+                                                       "candidates": candidates, "best": best}})
         windows = [{"kind": "training", "step": i, "window_updates": n, "seconds": s, "effective_tokens": tokens}
                    for i, n, s, tokens in ((1, 1, 5, 100), (101, 100, 50, 700), (201, 100, 60, 1100))]
         put("logs/training.jsonl", "".join(json.dumps(row) + "\n" for row in windows).encode())
@@ -123,12 +137,27 @@ def artifact(tmp_path, report):
         if broken_inventory:
             hashes[f"{witnesses[-1]['checkpoint']}/rank-1.pt"] = "0" * 64
         seal = put("SHA256SUMS", "".join(f"{digest}  {name}\n" for name, digest in sorted(hashes.items())).encode())
-        publication = {"best_checkpoint": "update-002500", "model_manifest_sha256": model_hash,
+        publication = {"best_checkpoint": best["checkpoint"], "model_manifest_sha256": model_hash,
                        "sha256sums_sha256": seal, "data_archive_sha256": "b" * 64}
-        put("COMPLETE.json", publication | {"run_id": "m2-test", "repo_id": report.REPO, "required_files": len(hashes)})
+        put("COMPLETE.json", publication | {"run_id": "m2-test", "repo_id": report.REPO, "required_files": len(hashes),
+                                            "validation_updates": list(planned)})
         return publication | {"hf_complete_commit": "e" * 40}
 
     return SimpleNamespace(root=tmp_path, finish=finish, prior=prior)
+
+
+def test_rescheduled_validation_selects_best_4800_and_preserves_lineage(report, artifact):
+    publication = artifact.finish(paired=True, middle=4800)
+    data, _, validation = report.verified_training(artifact.root, "m2-test", publication)
+    assert [result["update"] for result in validation] == [0, 2500, 4800, 7500]
+    assert data["best"]["checkpoint"] == "update-004800"
+    assert data["validation_schedule"]["source_step"] == 4785
+
+
+def test_rescheduled_validation_requires_the_sealed_ledger(report, artifact):
+    publication = artifact.finish(paired=True, middle=4800, reschedule=False)
+    with pytest.raises(ValueError, match="sealed validation reschedule record"):
+        report.verified_training(artifact.root, "m2-test", publication)
 
 
 def test_verified_followup_renders_source_links_and_disjoint_phase_windows(report, artifact):
