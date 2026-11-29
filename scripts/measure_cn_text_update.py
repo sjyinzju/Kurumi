@@ -116,6 +116,7 @@ def measure_selected(con, directory, year, name, modern, precision, *, trace=Fal
             JOIN {name} f ON r.ref=f.ref
             WHERE {compatible} AND f.issuer=e.issuer_id AND (len({pick})=0 OR list_contains({pick},f.pos))
         """)
+    rendered = "(mode<>'news' OR NOT bool_or(mode='announcement') OVER (PARTITION BY sample_id,fact))" if modern else "true"
     con.execute(f"""
         CREATE OR REPLACE TEMP TABLE selected AS
         SELECT x.* EXCLUDE(amounts,measures), concrete OR EXISTS (
@@ -125,26 +126,27 @@ def measure_selected(con, directory, year, name, modern, precision, *, trace=Fal
                   NOT coalesce(isfinite(map_extract_value(amounts,m.field)), false) OR
                   abs(map_extract_value(amounts,m.field)-m.amount)>
                        greatest(m.precision,abs(map_extract_value(amounts,m.field))*{precision})
-        ) AS novel, len(measures)>0 OR concrete AS classified
+        ) AS novel, len(measures)>0 OR concrete AS classified, {rendered} AS rendered
         FROM ({' UNION ALL '.join(projections)}) x
     """)
     source_stats = con.execute("""
         SELECT source,mode,origin,count(DISTINCT sample_id),count(DISTINCT sample_id) FILTER(novel),count(*)
-        FROM selected GROUP BY ALL
+        FROM selected WHERE rendered GROUP BY ALL
         UNION ALL SELECT 'ALL','all','all',count(DISTINCT sample_id),count(DISTINCT sample_id) FILTER(novel),count(*)
-        FROM selected
+        FROM selected WHERE rendered
     """).fetchall() if trace else []
-    used = con.execute("SELECT DISTINCT source,mode,origin,instance,body,event,fact FROM selected").fetchall() if trace else []
+    used = con.execute("SELECT DISTINCT source,mode,origin,instance,body,event,fact FROM selected WHERE rendered").fetchall() if trace else []
     con.execute(f"""
         CREATE OR REPLACE TEMP TABLE {name}_samples AS
         WITH per_sample AS (
-          SELECT sample_id,count(*)>0 AS company,
+          SELECT sample_id,bool_or(rendered) AS company,
               bool_or(mode='news') AS news,bool_or(mode='announcement') AS announcement,
-              bool_or(novel) AS novel,bool_or(novel AND mode='news') AS novel_news,
+              bool_or(novel AND rendered) AS novel,bool_or(novel AND mode='news') AS novel_news,
               bool_or(novel AND mode='announcement') AS novel_announcement,
-              bool_or(classified AND NOT novel) AS repeated_metric,
-              count(DISTINCT fact) AS independent_facts,count(DISTINCT fact) FILTER(novel) AS novel_facts,
-              count(*)-count(DISTINCT fact) AS repeated_refs
+              bool_or(classified AND NOT novel AND rendered) AS repeated_metric,
+              count(DISTINCT fact) FILTER(rendered) AS independent_facts,
+              count(DISTINCT fact) FILTER(novel AND rendered) AS novel_facts,
+              count(*) FILTER(rendered)-count(DISTINCT fact) FILTER(rendered) AS repeated_refs
           FROM selected GROUP BY sample_id
         ) SELECT e.sample_id,e.split,e.exchange,i.sample_id IS NOT NULL AND {compatible} AS compatible,
                coalesce(i.industry_key IS NOT DISTINCT FROM e.industry_key AND {compatible},false) AS industry_compatible,
@@ -207,12 +209,18 @@ def measure(anchor, before, after, v3, network, cache, m2=None):
         if v3:
             view(con, "pool", v3 / "pool.parquet", "sample_id,local_trade_date,security_id,exchange,split")
         for kind in m2_inputs:
-            view(con, "m2_" + kind, m2 / (kind + ".parquet"), "sample_id,local_trade_date")
-            size, distinct = con.execute(f"SELECT count(*),count(DISTINCT sample_id) FROM m2_{kind}").fetchone()
+            name = "m2_" + kind
+            view(con, name, m2 / (kind + ".parquet"), "sample_id,local_trade_date,security_id,split")
+            size, distinct = con.execute(f"SELECT count(*),count(DISTINCT sample_id) FROM {name}").fetchone()
             if size != distinct:
                 raise ValueError(f"Sealed M2 list contains duplicate sample IDs: {kind}")
-            m2_expected["m2_" + kind] = size
-        cohorts = ["fixed"] + (["v3"] if v3 else []) + ["m2_" + kind for kind in m2_inputs]
+            mismatch = con.execute(f"""
+                SELECT count(*) FROM {name} ANTI JOIN pool USING(sample_id,local_trade_date,security_id,split)
+            """).fetchone()[0]
+            if mismatch:
+                raise ValueError(f"Sealed M2 rows differ from their V3 sample identities: {kind} ({mismatch})")
+            m2_expected[name] = size
+        cohorts = ["fixed", "v3"] if v3 else ["fixed"]
         for year in years:
             view(con, "anchor_samples", numeric / f"samples/market_id=CN/year={year}/*.parquet")
             if v3:
@@ -228,12 +236,11 @@ def measure(anchor, before, after, v3, network, cache, m2=None):
                     """
                 else:
                     view(con, "finance", v3 / "context/stock_fundamental_asof/shared.parquet")
-                    selection = f"SEMI JOIN {cohort} m USING(sample_id,local_trade_date)" if cohort.startswith("m2_") else ""
                     population = f"""
                         SELECT p.sample_id,t.asof_utc,p.security_id AS instrument_id,t.issuer_id,p.split,p.exchange,
                                t.fundamental_snapshot_id,t.identity.classification_version || '|' ||
                                t.identity.industry_code_asof AS industry_key
-                        FROM (SELECT * FROM pool WHERE year(local_trade_date)={year}) p {selection}
+                        FROM (SELECT * FROM pool WHERE year(local_trade_date)={year}) p
                         LEFT JOIN points t USING(sample_id,local_trade_date)
                     """
                 amounts = ",".join("f." + k for k in FINANCIALS)
@@ -242,8 +249,6 @@ def measure(anchor, before, after, v3, network, cache, m2=None):
                         f.available_at AS fund_available_at,map({list(FINANCIALS)},[{amounts}]) AS amounts
                     FROM ({population}) p LEFT JOIN finance f USING(fundamental_snapshot_id,issuer_id)
                 """)
-                if cohort.startswith("m2_") and not con.execute("SELECT EXISTS (SELECT 1 FROM cohort)").fetchone()[0]:
-                    continue
                 precision = 0.000005 if cohort == "fixed" else 0.005
                 measure_selected(con, before, year, "prior", old, precision)
                 if after:
@@ -269,7 +274,7 @@ def measure(anchor, before, after, v3, network, cache, m2=None):
                         for origin, company_gain, novel_gain in con.execute("""
                             SELECT b.origin,count(DISTINCT b.sample_id) FILTER (NOT coalesce(a.company,false)),
                                    count(DISTINCT b.sample_id) FILTER (b.novel AND NOT coalesce(a.novel,false))
-                            FROM selected b JOIN prior_samples a USING(sample_id) GROUP BY b.origin
+                            FROM selected b JOIN prior_samples a USING(sample_id) WHERE b.rendered GROUP BY b.origin
                         """).fetchall():
                             gains_by_origin[(origin, "company_gained")] += company_gain
                             gains_by_origin[(origin, "novel_gained")] += novel_gain
@@ -293,18 +298,21 @@ def measure(anchor, before, after, v3, network, cache, m2=None):
                               FROM report GROUP BY ALL
                         """).fetchall():
                             removed_reasons[reason] += size
-                for phase in ("prior", "updated") if after else ("prior",):
-                    flags = ",".join(f"count(*) FILTER({key})" for key in ("compatible", "industry_compatible", *labels))
-                    q = con.execute(f"""
-                        SELECT split,exchange,count(*),{flags},coalesce(sum(independent_facts),0),
-                               coalesce(sum(novel_facts),0),coalesce(sum(repeated_refs),0),sum(stand_alone_tokens)
-                        FROM {phase}_samples GROUP BY GROUPING SETS ((split),(exchange),())
-                    """)
-                    for split, venue, *values in q.fetchall():
-                        dimensions = [("split", split)] if split else [("exchange", venue)] if venue else [
-                            ("overall", "all"), ("year", str(year))]
-                        for dimension, key in dimensions:
-                            counts[(cohort, phase, dimension, key)].update(dict(zip(metrics, values, strict=True)))
+                populations = [cohort, *m2_expected] if cohort == "v3" else [cohort]
+                for name in populations:
+                    selection = f"SEMI JOIN {name} USING(sample_id)" if name in m2_expected else ""
+                    for phase in ("prior", "updated") if after else ("prior",):
+                        flags = ",".join(f"count(*) FILTER({key})" for key in ("compatible", "industry_compatible", *labels))
+                        q = con.execute(f"""
+                            SELECT split,exchange,count(*),{flags},coalesce(sum(independent_facts),0),
+                                   coalesce(sum(novel_facts),0),coalesce(sum(repeated_refs),0),coalesce(sum(stand_alone_tokens),0)
+                            FROM {phase}_samples {selection} GROUP BY GROUPING SETS ((split),(exchange),())
+                        """)
+                        for split, venue, *values in q.fetchall():
+                            dimensions = [("split", split)] if split else [("exchange", venue)] if venue else [
+                                ("overall", "all"), ("year", str(year))]
+                            for dimension, key in dimensions:
+                                counts[(name, phase, dimension, key)].update(dict(zip(metrics, values, strict=True)))
             print(f"Measured {year}", flush=True)
     for (cohort, phase, dimension, key), stats in counts.items():
         if cohort == "fixed" and dimension == "split" and stats["eligible"] != SPLIT_COUNTS[key]:

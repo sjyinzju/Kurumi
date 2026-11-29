@@ -10,8 +10,8 @@ from pathlib import Path
 
 import duckdb
 
-from compare_cn_text_evidence import benchmark, benchmark_ids, independent_anchors, quantiles
-from kurumi.cn_text_corpus import IdentityHistory
+from compare_cn_text_evidence import NOISE, benchmark, benchmark_ids, independent_anchors, quantiles
+from kurumi.cn_text_corpus import IdentityHistory, NativeBudget
 from kurumi.cn_text_facts import company_facts, normal_literal, policy_template
 from kurumi.cn_text_index import LOOKBACK
 from kurumi.cn_text_sources import read_json, write_json
@@ -55,8 +55,10 @@ def review(con, numeric, before, after, checkpoint, *, examples=None):
     loader_before = NumericTextDataset(numeric_loader, before)
     loader_after = NumericTextDataset(numeric_loader, after)
     encoder = KarpoNumericEncoder.from_checkpoint(checkpoint)
+    budget = NativeBudget(checkpoint)
     inputs = {}
     fact_density = defaultdict(Counter)
+    actual_after_facts = {}
     for offset in range(0, len(ids), 16):
         subset = ids[offset:offset + 16]
         same = numeric_loader.load_batch(subset)
@@ -88,14 +90,21 @@ def review(con, numeric, before, after, checkpoint, *, examples=None):
                             continue
                         parts = doc.get("input_parts") or doc["input_text"].split("\n", 2)[-1].splitlines()
                         for pos in fact_positions(doc, mask):
-                            if parts[pos] not in rendered or doc["document_class"] == "periodic" and policy_template(parts[pos]):
+                            part = parts[pos]
+                            if part not in rendered:
+                                continue
+                            generic_policy = doc["document_class"] == "periodic" and policy_template(part)
+                            if generic_policy or NOISE.search(part):
+                                fact_density[label]["identified_template_tokens"] += budget.count(part)
                                 continue
                             fact = doc["evidence_keys"][pos]
                             duplicate += fact in observed
                             observed.add(fact)
-                            if novel_in_input(parts[pos], doc, facts):
+                            if novel_in_input(part, doc, facts):
                                 novel.add(fact)
                 fact_density[label].update(facts=len(observed), novel=len(novel), duplicate=duplicate)
+                if label == "after":
+                    actual_after_facts[item["sample_id"]] = observed
     totals = defaultdict(Counter)
     reasons = defaultdict(Counter)
     rows = []
@@ -116,46 +125,63 @@ def review(con, numeric, before, after, checkpoint, *, examples=None):
         source_docs = after_rows[pair["original_sha256"]]
         allowed = [d for d in source_docs if d["available_at"] and d["available_at"] <= audit["asof_utc"]
                    and 0 <= (asof-d["published_local_day"]).days < LOOKBACK[
-                       "company_news" if mode == "news" else d["document_class"]]]
+                       "company_news" if d["kind"] == "news" else d["document_class"]]]
         safe_bodies = [after_bodies[d["body_owner_ref"]] for d in source_docs]
+        eligible_bodies = [after_bodies[d["body_owner_ref"]] for d in source_docs if d["parse_status"] == "ok"]
         attributed = []
+        linked_bodies = []
+        timed_bodies = []
         for d in allowed:
             if d["parse_status"] != "ok":
                 continue
             row = d | {"symbol": d["source_symbol"], "exchange": d["source_exchange"], "section": d["source_section"]}
             body = after_bodies[d["body_owner_ref"]]
+            timed_bodies.append(body)
             links = identity.associate(row, body, d["published_local_day"])
+            resolved = any(link[:2] == ("instrument", instrument) for link in links)
             for (candidate, _), spans in company_facts(row, body, identity, d["published_local_day"], links).items():
                 if candidate == instrument:
                     attributed.extend(s[-1] for s in spans)
+                    resolved = True
+            if resolved:
+                linked_bodies.append(body)
         issuer = identity.issuers[instrument]
         packaged = [d["input_text"] for d in allowed if d["evidence_issuer_id"] == issuer and d["input_text"]]
         left_text = as_text("\n".join((*left["news"], *left["announcements"])))
         right_text = as_text("\n".join((*right["news"], *right["announcements"])))
-        stages = {"full_text": [as_text(b) for b in safe_bodies], "time_valid": [as_text(after_bodies[d["body_owner_ref"]])
-                    for d in allowed], "attributed": [as_text(s) for s in attributed],
+        stages = {"full_text": [as_text(b) for b in safe_bodies], "quality_valid": [as_text(b) for b in eligible_bodies],
+                  "time_valid": [as_text(b) for b in timed_bodies], "subject_linked": [as_text(b) for b in linked_bodies],
+                  "attributed": [as_text(s) for s in attributed],
                   "document_packed": [as_text(b) for b in packaged]}
+        channel = "news" if mode == "news" else "announcements"
+        left_channel = as_text("\n".join(left[channel]))
+        right_channel = as_text("\n".join(right[channel]))
         trace = Counter()
         for anchor in anchors:
             target = as_text(anchor)
             trace["anchors"] += 1
             trace["before_model"] += target in left_text
             trace["after_model"] += target in right_text
+            trace["before_same_channel"] += target in left_channel
+            trace["after_same_channel"] += target in right_channel
             for phase, bodies in stages.items():
                 trace[phase] += any(target in b for b in bodies)
             if target not in right_text:
-                reason = next((phase for phase, bodies in stages.items() if not any(target in b for b in bodies)),
-                              "dedup_or_sample_budget")
+                reason = next((phase for phase, bodies in stages.items() if not any(target in b for b in bodies)), None)
+                if reason is None:
+                    keys = {key for d in allowed if d["evidence_issuer_id"] == issuer
+                            for key, piece in zip(d["evidence_keys"], d["input_parts"], strict=True)
+                            if target in as_text(piece)}
+                    reason = "same_fact_key_already_rendered" if keys & actual_after_facts[sid] else "sample_selection"
                 reasons[mode][reason] += 1
                 trace[f"lost.{reason}"] += 1
-        channel = "news" if mode == "news" else "announcements"
         trace["before_empty"] = int(not left[channel])
         trace["after_empty"] = int(not right[channel])
-        trace["before_empty_recovered"] = int(not left[channel] and trace["after_model"] > 0)
+        trace["before_empty_recovered"] = int(not left[channel] and trace["after_same_channel"] > 0)
         totals[mode].update(trace)
         rows.append(dict(sample_id=sid, original_sha256=pair["original_sha256"], modality=mode,
                          source=pair["source"], split=audit["split"], **trace))
-        if examples and mode == "news" and (not left[channel] or not right[channel]) and len(example_rows) < 30:
+        if examples and mode == "news" and (not left[channel] or not right[channel]):
             example_rows.append(dict(sample_id=sid, original_sha256=pair["original_sha256"], title=previous["title"],
                                      labels=anchors, before=left[channel], after=right[channel], trace=dict(trace),
                                      new_attributed=attributed[:8]))

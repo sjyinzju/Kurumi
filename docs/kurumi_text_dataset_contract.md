@@ -13,69 +13,64 @@
 | GA | 公告 | 新闻与公告 |
 | GNA | 新闻与公告 | 新闻与公告 |
 
-G0 和 GNA 保留无文本评价诊断。训练及推理条件分别记录。G0 和未启用或缺正文的槽统一使用中性占位符。GN 与 GNA 的新闻片段相同，GA 与 GNA 的公告片段相同。所有分组复用监督样本和调用方的采样顺序。辅助训练如使用原文，须单独限制训练时间并按来源文档分组。基座记忆历史的风险继续沿用数值契约独立登记。
+G0 和 GNA 保留无文本评价诊断。训练及推理条件分别记录。G0 和未启用或缺正文的槽统一使用中性占位符。GN 和 GA 分别读取各自时点有效的事实。联合输入先应用两路各自的选文，再从新闻中移除已有公告承载的同一主体事实。所有分组复用监督样本和调用方的采样顺序。辅助训练如使用原文，须单独限制训练时间并按来源文档分组。基座记忆历史的风险继续沿用数值契约独立登记。
 
 ## 原件、公开时点和归属
 
 按发布地解释可信时钟。巨潮原版 PDF 的归档日期需与索引公开日期一致。索引内为上海当地零点的公告时刻按日期精度处理。只知日期 D 时从上海 D+1 00:00 开始可用。上海证券报、中国证券报、证券时报、证券日报以原出版者固定版次的日期为依据。统计局使用原文章发布字段或版面时间。原件下载时刻独立记录。缺少有效公开时刻、归档一致性不足、正文冲突无法确定时间的记录留供审计。入样要求 available_at <= asof_utc。
 
-按日验证来源证券代码与上市区间。用冻结历史表处理代码切换、北交所归档别名和退市历史。公司新闻要求正文中的历史简称或明确证券代码在同一段证据中承担动作主体。相同简称在同一天匹配多家时保留待解析。多公司报道按发行人分别保存证据引用，完整原文保持共享。统计局归为宏观背景。市场版和明确点出历史行业的报道可作为背景。单样本最多选一条背景新闻。明确是发行人原样披露的正文归入公告。媒体写作与分析保留在新闻。
+按日验证来源证券代码与上市区间。用冻结历史表处理代码切换、北交所归档别名和退市历史。公司新闻用同一完整句或可证实的承接上下文识别主体，也保留被处罚、被起诉、交易对手和担保等有明确语义角色的证据。相同简称在同一天匹配多家时保留待解析。独立陈述的多公司事实按发行人拆选，共享全文。统计局归为宏观背景。市场版和明确点出历史行业的报道可作为背景。单样本最多选一条背景新闻。明确是发行人原样披露的正文归入公告。媒体写作与分析保留在新闻。
 
 以相对样本本地日的自然日差计算窗口。公司新闻差值为 0 至 6 日，行业、市场和宏观为 0 至 2 日，事件公告为 0 至 29 日，定期报告为 0 至 179 日。先过滤关联、窗口和公开时点，再选当时可见版本。同报告期的完整报告按同一版本组处理。单独发布的更正、补充、澄清和进展作为有单独时钟的公告保留。定期报告每样本最多一份，优先把预算留给事件公告。
 
 ## 清洗与原生输入
 
-PDF 解析保留原页边界。HTML 保留原页面并提取正文。完整正文及哈希在语料层保存，相同正文按哈希共用存储引用。短文近重复在同发行人和接近的发布时间内比较正文重叠，并核对金额、比例、日期、否定、条件和事件状态的字面事实。保留数字间的表格边界。同一通道去掉已由当时可见文本完整覆盖的事实。跨通道重合只进入审计统计。正文噪音、程序性套话和重复页眉页脚从候选片段中清理。
+PDF 按全页提取并保留原页边界。官方附件从网络响应直接转为文本，原件哈希、提取版本和原件处置状态进入收据。项目已有 PDF 在正文或缺口收据写入并重读后逐份删除。扫描页经 OCR 恢复的未复核内容标为 `partial`，保存供审计。HTML 正文保留章节、段落、表格行列和脚注。正文用 UTF-8 内容哈希归并为单一文本对象。时点相近的转载在同一通道按发行人事实键去重，金额、否定、条件、更正和进展差异进入各自的事实键。联合输入按同一事实键去掉两路重合片段。
 
 同一证据保存完整原句、字符偏移和页码。定期报告优先保留可靠的币种、单位、期间与表格行，以及经营解释和公司变化。更正、补充、终止、进展与原事件只有在同发行人和同公告主题可核时链接。独立审阅从原文抽取主要会计行和披露事实，在同一文档与样本上对照原方案、保守方案和压缩方案。分档收益、未来波动和真实标签均不进入选文。
 
-新闻和公告各有 1,024 个独立的 Karpo 原生 token 预算，计入标题、来源、公开时间、栏目标题与分隔。候选段落整段选取，保留条件和否定。构建时复核整段渲染的 token 数。三个期限共用一个数值与文本上下文。超出完整三题上下文时显式报错。数值模板的既有调用仍支持原占位符。
+新闻和公告各有 1,024 个独立的 Karpo 原生 token 预算，计入标题、来源、公开时间、栏目标题与分隔。完整的事实单元和必要承接句一起保留。剩余预算可改选同篇较短的完整事实，片段序号与正文半开区间同时可追溯。构建时复核实际渲染的 token 数。三个期限共用一个数值与文本上下文。超出完整三题上下文时显式报错。数值模板的既有调用仍支持原占位符。
 
 ## 物理表
 
 | 表 | 粒度和主要字段 |
 | --- | --- |
-| documents | 按发布年份分区。每行一个 doc_version_id，保存 doc_id、原生来源 ID、URL、原始时间、available_at、retrieved_at、精度、来源证据、raw_ref、raw_hash、body_hash、解析状态、版本组和重复关系。original_version_id 连接来源版本，body_owner_ref 连接共享正文。evidence_issuer_id 和 evidence_keys 绑定入模的公司事实。input_spans 保存原文半开字符区间与页码。event_thread 和 related_prior_event 保存已证实的公告主题关系。 |
+| documents | 按发布年份分区。每行一个 doc_version_id，保存 doc_id、原生来源 ID、URL、原始时间、available_at、retrieved_at、精度、来源证据、raw_hash、raw_file_state、body_hash、提取状态和版本关系。original_version_id 连接来源版本，body_owner_ref 指向共享正文的登记行。evidence_issuer_id 和 evidence_keys 标识入模的公司事实。input_spans 保存全文半开字符区间与页码，input_parts 保存对应渲染片段。event_thread 和 related_prior_event 登记主题关系。 |
 | document_entities | 按文档公开年份分区。保存 doc_version_id、entity_type、entity_id、关系及匹配方法和历史映射版本。 |
-| sample_text_index | 按样本月分区。保留全部原样本键、当日时钟及历史身份。news_refs 和 announcement_refs 指向具体正文版本及其固定 input_spans。分别记录两类 token 成本、状态和 selection_hash。 |
+| sample_text_index | 按样本月分区。保留全部原样本键、当日时钟及历史身份。news_refs 和 announcement_refs 指向具体版本，news_parts 和 announcement_parts 指明对应事实子集，空子列表使用该版本已选片段。记录各路 token 成本、状态和 selection_hash。 |
+| gaps | 独立记录空正文、下载或解析失败、历史上市区间不符和可重取的来源参数。 |
+| texts | 路径由 manifest 的 body_store 指定。body 按清洗后全文 SHA-256 存储 UTF-8 文本，originals 按原文件 SHA-256 存储可复核的提取状态、方法和全文哈希。 |
 | coverage | 每个发生过的来源请求、归档版次或外部权限检查一行。包含 query_status、分页完成标志、返回数、正文成功数、缺正文、下载失败、解析失败、原因和收据路径。声明范围与实际观察到的公开日期分别保存。 |
 | manifest.json | 固定数值包及监督清单、文本版本、源码和处理规则版本、Karpo 编码器及 tokenizer 哈希、来源范围、文件 SHA-256 和实验条件。 |
 
 覆盖可证明且窗口内有合格文本时用 present，覆盖可证明且窗口内无合格文本时用 empty。采集范围尚有缺口但窗口内有可用文本时用 partial，无可用文本且来源建设不足时用 unavailable。查询返回零条和分片失败分别留在 coverage 中。样本缺源、解析和下载状态仅出现在审计字段。验收以最终入模并匹配样本发行人的证据为准，按原监督清单及各 split 固定分母分别计算。采集目录的独立原件分母和未取得分区单独报告。发布结果见 acceptance.json。
 
-包内外的原件和正文有哈希可核。新取原件按内容哈希放在 capture/raw，内部源按原归档路径只读引用。行业、宏观、同季报告和转载都通过引用复用。真实源正文用于本地研究，发布代码和小型说明时保留供应方与原出版方的使用条款。
+原件哈希用于来源追溯。正文对象、提取收据、样本引用、时点和主体校验支持离线验收，重新采集会校验已保存的正文。项目结构化源档案沿用只读访问方式。当前发布沿用正式目录，修订号以 manifest 内的 `text_version` 为准。构建先写同级暂存分片，校验后持短写锁整体切换。按月依赖摘要保留可复用的索引分片，原生缓存按完整渲染请求、样本、数值版本、分组和编码版本命中。真实源正文用于本地研究，发布代码和小型说明时保留供应方与原出版方的使用条款。
 
 ## 复现与训练接入
 
-从独立工作树执行。以下 PowerShell 使用本机已有的 Karpo 源码、tokenizer 和依赖目录。其他环境可安装文本 extra，再按数值项目的 Karpo 说明接入固定提交与编码资产。第二轮的实际采集、发布和验收命令见当轮报告。下方保留第一轮采集范围。
+从新闻分支工作树执行。以下命令使用本机已有的 Karpo 源码、tokenizer 和依赖目录。`capture` 与 `round2/capture` 保留来源目录和收据。已有正文在 `round2/texts` 内，复用时核对全文哈希。来自独立结构化项目的来源台账和文本快照以只读方式读取。当前修订、统计和数据位置登记在当前报告。 [当前发布报告](cn_text_current_report.md)
 
 ~~~powershell
 $taskText = 'E:/Kurumi/artifacts/cn-text'
 $anchorText = 'E:/QuantData/numeric/cn-612cc6625177eb8619e452f4f1de659a6177c0c449deb0c721c38b6f020172e3'
 $karpoText = 'E:/Kurumi/artifacts/karpo-b8e6fd7'
-$env:PYTHONPATH = "$PWD/src;$taskText/runtime;E:/quant/.venv/Lib/site-packages;E:/Kurumi/artifacts/karpo-runtime;E:/Kurumi/reference/karpo-decision/src"
+$pythonText = 'E:/quant/.venv/Scripts/python.exe'
+$textDirectory = "$taskText/round2/releases/cn-text-ecb74813f733f84b62389770"
+$env:PYTHONPATH = "$PWD/src;$taskText/runtime;E:/Kurumi/artifacts/karpo-runtime;E:/Kurumi/artifacts/efficiency-runtime;E:/Kurumi/reference/karpo-decision/src"
 $env:TOKENIZERS_PARALLELISM = 'false'
 $env:OMP_NUM_THREADS = '1'
-$collectText = @('--capture', "$taskText/capture", '--start', '2014-07-09', '--end', '2026-06-30')
-
-python -m kurumi.cn_text_sources NBS @collectText --workers 2 --interval 0.4
-python -m kurumi.cn_text_sources CNSTOCK-paper @collectText --dates "$taskText/capture/paper-target-editions.txt"
-python -m kurumi.cn_text_sources CNSTOCK-paper @collectText --dates "$taskText/capture/paper-target-more-company.txt" --sections '[:：·]\s*(?:公司|上市公司)(?:\s|$|[·／/])'
-foreach ($keywordText in @('控制权变更', '重大合同', '终止上市决定', '业绩快报修正')) {
-    python -m kurumi.cn_text_sources CNINFO @collectText --search $keywordText --workers 2 --interval 0.25
-}
-python -m kurumi.cn_text_sources CNINFO --capture "$taskText/capture" --start 2024-04-19 --end 2024-04-19 --exchange BSE --body-title '业绩快报|业绩预告|重大合同|更正|进展|回购|变更|延期|取消|终止' --max-pdf-kib 900
-python -m kurumi.cn_text_index --numeric $anchorText --capture "$taskText/capture" --tokenizer $karpoText --output "$taskText/releases" --cache "$taskText/processing-cache" --project 'E:/Kurumi' --external-sources 'E:/QuantData/numeric/.build-cn/sources' --prior-text 'E:/Kurumi/artifacts/cn_numeric_followup/expanded-sources-20261125/issuer_reports_pit/issuer_reports_pit.parquet' --source-audit "$taskText/source_audit.json"
+$archiveText = @('--capture', "$taskText/round2/capture", '--prior-capture', "$taskText/capture")
+$numericTextSources = @('--project', 'E:/Kurumi', '--external-sources', 'E:/QuantData/numeric/.build-cn/sources',
+    '--prior-text', 'E:/Kurumi/artifacts/cn_numeric_followup/expanded-sources-20261125/issuer_reports_pit/issuer_reports_pit.parquet')
+$workText = "$taskText/.verify-current"
+$priorManifest = (Get-FileHash -Algorithm SHA256 -LiteralPath "$textDirectory/manifest.json").Hash.ToLowerInvariant()
+$stagedText = & $pythonText -m kurumi.cn_text_index --numeric $anchorText @archiveText @numericTextSources --tokenizer $karpoText --previous $textDirectory --output "$taskText/round2/releases" --cache "$taskText/round2/current-cache" --source-audit "$taskText/round2/source-audit-current.json" --stage-only | Select-Object -Last 1
+& $pythonText scripts/verify_cn_text.py --numeric $anchorText --text $stagedText --tokenizer $karpoText --output "$workText/verify.json" --cache $workText
+& $pythonText scripts/publish_cn_text_update.py --current $textDirectory --staged $stagedText --expected $priorManifest --verification "$workText/verify.json" --output "$workText/publication.json"
 ~~~
 
-巨潮按月查询，遇到分页上限再拆日期。全类别极忙的单日可以传入固定包的 reference/security_history.parquet 作为 --security-history，继续按当时证券代码收集。源索引分页及正文下载分别保留断点。正文字段的权限和官方 ZIP 可由 scripts/probe_cn_text_entitlements.py 复核。报纸两份日期文件根据原样本月份内实际交易日顺序选取中位日以及四分之一与四分之三位置的日子，所选日期与版块留在采集目录。
-
-完成构建后将命令打印的发布目录作为 text_directory。验收脚本含文件核验、逐月样本键与关系核验、全量时点和独立 token 预算检查、原件抽查与 CPU 原生短测。
-
-~~~powershell
-$textDirectory = 'E:/Kurumi/artifacts/cn-text/releases/cn-text-1f2b38f551c412f36cdb6f36'
-python scripts/verify_cn_text.py --numeric $anchorText --text $textDirectory --tokenizer $karpoText --output "$taskText/verified.json" --cache "$taskText/verification-cache"
-~~~
+增量采集使用 `scripts/acquire_cn_text_gaps.py`。巨潮跨日期区间发现页码重置时按日期拆分，已观测单条记录保留候选资格。完整性验收核对全文哈希、历史收据、证据偏移、逐月样本键和时点、独立通道预算、原生加载及缓存重放。模型请求分组沿用当前训练入口。
 
 ~~~python
 from kurumi.encoding_cache import EncodingCache
@@ -91,7 +86,7 @@ logits = packed_logits(plans, packed_backbone, backbone, readout, device)
 labels, mask = batch.supervision.as_torch(device)
 ~~~
 
-可用 iter_sample_ids 从原监督清单取样，再按研究所选时间和共享顺序组成批次。NumericTextDataset 按月份读取样本引用，按年份批取正文片段并复用进程内缓存。确定性选段按内容和规则版本缓存。训练可按实测 token 长度组批，交给原生 pack 无 padding 打包。磁盘编码缓存键包括真实渲染请求、数值和文本版本、分组、模板、原生编码器、tokenizer、长度、运行库和序列化格式。选文和序列化在 CPU 上验证相同 Readout、mask 和标签。训练使用 Packed 与 Readout 正向和反向，参数变化后重新计算受影响模型状态。
+可用 iter_sample_ids 从原监督清单取样，再按研究所选时间和共享顺序组成批次。NumericTextDataset 按月份读取样本引用，按年份批取正文片段并复用进程内缓存。确定性选段按内容、主体、可用时间和规则版本缓存。训练可按实测 token 长度组批，交给原生 pack 无 padding 打包。磁盘编码缓存键包括样本 ID、真实渲染请求、数值版本、分组、模板、原生编码器、tokenizer、长度、运行库和序列化格式。CPU 验收核对 Readout、mask 和标签。训练使用 Packed 与 Readout 正向和反向，参数变化后重新计算受影响模型状态。
 
 ## 后续数值包迁移
 

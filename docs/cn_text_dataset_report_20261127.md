@@ -1,6 +1,6 @@
 # 沪深北新闻与公告文本补充包交付报告
 
-cn-text-1f2b38f551c412f36cdb6f36 的状态为 PARTIAL_RESEARCH_READY。已保留原版 4,137,510,674 字节数值包的全部 11,618,610 条样本，覆盖 2015-01-05 至 2026-06-30。原监督清单为 10,360,981 条。完成四张 Parquet 表、原件索引和原生训练加载。规范化文档表共有 23,761 行，含缺源和元数据记录。训练可用正文版本为 17,916 份。发布数据文件共 476,213,704 字节。 [发布清单](<E:/Kurumi/artifacts/cn-text/releases/cn-text-1f2b38f551c412f36cdb6f36/manifest.json>) · [覆盖表](<E:/Kurumi/artifacts/cn-text/releases/cn-text-1f2b38f551c412f36cdb6f36/coverage.parquet>) · [完整验收结果](<E:/Kurumi/artifacts/cn-text/verified-final.json>) · [契约与运行命令](kurumi_text_dataset_contract.md)
+cn-text-1f2b38f551c412f36cdb6f36 的状态为 PARTIAL_RESEARCH_READY。已保留原版 4,137,510,674 字节数值包的全部 11,618,610 条样本，覆盖 2015-01-05 至 2026-06-30。原监督清单为 10,360,981 条。完成四张 Parquet 表、原件索引和原生训练加载。规范化文档表共有 23,761 行，含缺源和元数据记录。训练可用正文版本为 17,916 份。发布数据文件共 476,213,704 字节。本页保留首版的历史统计。 [历史验收](<E:/Kurumi/artifacts/cn-text/verified-final.json>) · [当前发布报告](cn_text_current_report.md)
 
 ## 新闻覆盖
 
@@ -65,7 +65,7 @@ cn-text-1f2b38f551c412f36cdb6f36 的状态为 PARTIAL_RESEARCH_READY。已保留
 
 全量逐月核验通过。检查覆盖样本键、发行人、证券、行业、选文版本、时点和状态。核对了 16,305 种唯一原生栏目组合、17,916 个合格正文对应的原件路径和 12 份原件的哈希及选段。2026 年 7 月文本未进入样本。历史测试加载了退市前样本 CN|CN-600146.SH|2015-04-07，并对 CN|CN-302132.SZ|2025-02-14 前后核验旧代码 300114 和新代码 302132。
 
-39 项相关测试通过。G0、GN、GA、GNA 及自然空文本完成原生编码和 CPU packing，数值字段、60 日序列、三题七选项、Y 与监督掩码相同。原生 Readout 用小型 CPU 层验证了 B×3×7 形状及梯度链路。同批 4 个真实样本的 12 次 GNA 循环中，重新编码的中位耗时为 19.8 ms，原有每次命中写数据库为 44.1 ms，合并访问时间写入为 9.4 ms。缓存命中保留相同 token ID 和分段。正式收益训练保持未启动。 [编码短测细节](<E:/Kurumi/artifacts/cn-text/qa/encoding-benchmark.json>)
+39 项相关测试通过。G0、GN、GA、GNA 及自然空文本完成原生编码和 CPU packing，数值字段、60 日序列、三题七选项、Y 与监督掩码相同。原生 Readout 用小型 CPU 层验证了 B×3×7 形状及梯度链路。同批 4 个真实样本的 12 次 GNA 循环中，重新编码的中位耗时为 19.8 ms，原有每次命中写数据库为 44.1 ms，合并访问时间写入为 9.4 ms。缓存命中保留相同 token ID 和分段。正式收益训练保持未启动。
 
 ## 来源缺口与补齐所需权限
 
