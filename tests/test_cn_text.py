@@ -291,8 +291,42 @@ def test_periodic_template_filter_keeps_specific_disclosures():
 
     assert policy_template("合同中存在可变对价的，公司按期望值确定对价。")
     assert policy_template("预期信用损失是指按风险加权的信用损失。")
+    assert policy_template("收取该金融资产现金流量的合同权利终止。")
     assert not policy_template("报告期内收到客户违约赔偿金，营业外收入上升。")
     assert not policy_template("本报告期终止经营的减值损失和转回金额合计为人民币400万元。")
+
+
+def test_news_order_stays_with_confirmed_headline_issuer():
+    actors = {"甲方科技": "first", "乙方电子": "second"}
+
+    def mentions(text, day):
+        return sorted((at, at + len(name), actor, name)
+                      for name, actor in actors.items() if (at := text.find(name)) >= 0)
+
+    identity = SimpleNamespace(mentions=mentions, name_at=lambda instrument, day: None)
+    row = {"kind": "news", "document_class": "news", "title": "甲方科技拓展电池材料业务"}
+    raw = ("甲方科技主要从事磷酸铁锂材料生产。\n\n"
+           "近期，公司获得乙方电子8万吨/年磷酸铁锂委托加工订单。\n\n"
+           "这份产能锁定协议标志着公司正式进入乙方电子等厂商的核心供应链体系。")
+    extracted = company_facts(row, raw, identity, date(2026, 1, 20),
+                              (("instrument", "first", "direct", "name"),))
+    assert any("8万吨/年" in s[-1] for s in extracted["first", "甲方科技"])
+    assert all(stock != "second" for stock, _ in extracted)
+
+
+def test_background_removes_extra_narrative_and_keeps_original_facts():
+    row = {"kind": "news", "document_class": "news", "title": "行业运行数据",
+           "publisher": "报纸", "published_raw": "2025-01-09"}
+    facts = ("上月行业订单同比增长15%，生产商预计短期交货周期继续延长。",
+             "但若原材料供应中断，部分企业交付仍可能延期。",
+             "主要原因是出口需求增加，产量同比提升12%。")
+    filler = [f"导读{number}。参见周末专栏的版面介绍。" * 6 for number in "甲乙丙丁戊己庚"]
+    body = "\n\n".join([facts[0], *filler, *facts[1:]])
+    before = choose_spans(row, body, TestBudget())
+    after = choose_spans(row, body, TestBudget(), background=True)
+    assert after[3] < before[3]
+    assert all(text in after[0] for text in facts)
+    assert all(body[span["start"]:span["end"]] in after[0] for span in after[1])
 
 
 def test_two_carriers_share_fact_key_without_collapsing_revision_or_units():

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from .cn_text_corpus import ECONOMIC, SPACE, evidence_spans, normalized_body, source_metadata
 from .cn_text_sources import sha
 
-EVIDENCE_VERSION = "cn-company-evidence.v3"
+EVIDENCE_VERSION = "cn-company-evidence.v4"
 LIMITS = {
     "conservative": {"news": 920, "event": 880, "periodic": 740},
     "compact": {"news": 256, "event": 288, "periodic": 224},
@@ -23,7 +23,7 @@ PREDICATE = re.compile(
     r"退市|停牌|复牌|风险警示|撤销|终止|取消|减值|计提|核销|"
     r"调整|更正|修订|上修|下修|预计|预亏|扭亏|减少|增加|增长|下降|亏损|"
     r"实现|录得|达到|降至|升至|获批|批准|通过|决定|授信|发行|募集|"
-    r"达成|开发|许可|突破|获得|接获|收到|接到|完成|验收|供应|受理|确认|承诺|拖欠|"
+    r"达成|开发|许可|突破|获得|接获|收到|接到|完成|验收|供应(?!链|商|端|体系)|受理|确认|承诺|拖欠|"
     r"(?:营业(?:总)?收入|净利(?:润)?|现金流净额)(?:同比|为|达)"
 )
 BUSINESS_CONTEXT = re.compile(
@@ -73,6 +73,8 @@ DISCLOSURE_REFERENCE = re.compile(r"^(?:当日|此前|日前|最新|发布(?:的
 BYLINE = re.compile(r"^(?:[◎⊙○□■]?\s*(?:本报)?记者|[○□]?编辑|20\d{2}[-年]\d{1,2}[-月]\d{1,2}日?\s+来源)")
 CONNECTED = re.compile(r"^(?:根据(?:协议|公告|安排)|按照(?:协议|规划)|双方|该(?:业务|服务|协议|方案)|"
                        r"除上述|就此|公司方面|并(?:已|将|拟|在))")
+ISSUER_ORDER = re.compile(r"^(?:(?:近日|近期|日前|目前|报告期内)[，,]\s*)?(?:本公司|该公司|公司)"
+                          r"(?:已|新)?(?:获得|接获|收到|中标|承接)[^。！？；]{2,100}(?:订单|合同|项目)")
 UNSAFE_COLUMNS = re.compile(r"[\u3400-\u9fff] {3,}[\u3400-\u9fff]|\d {3,}[-+−]?\d")
 CLAUSE_END = re.compile(r"[。！？][”’」』）)]*$")
 METRIC_NAME = (r"(?:营业(?:总)?收入|归属于.{0,24}(?:净利润|权益)|扣除.{0,24}净利润|"
@@ -96,7 +98,7 @@ DISCLOSED_OUTCOME = re.compile(r"(?:予以|采取|决定)[^。；]{0,28}(?:公�
 ACCOUNTING_POLICY = re.compile(
     r"(?:在(?:租赁开始日|判断金融资产转移)|合同中存在可变对价|预期信用损失[，,]?(?:是指|指)|"
     r"金融资产转移不满足终止确认条件|在初始确认日发生违约|"
-    r"继续涉入被转移金融资产|金融工具信用风险自初始确认|"
+    r"继续涉入被转移金融资产|金融工具信用风险自初始确认|收取该金融资产现金流量的合同权利终止|"
     r"设定受益计划产生的服务成本|持续经营损益和终止经营损益|终止经营的减值损失和转回金额)"
 )
 OCCURRED = re.compile(r"本报告期|报告期内|本期实际|(?:20\d{2}年)?\d{1,2}月\d{1,2}日|截至|"
@@ -392,10 +394,16 @@ def _company_facts(row, body, identity, day, relations):
     if row["kind"] == "announcement" and len(issuer_link) != 1:
         return {}
     title = row.get("title", "")
+    primary = ()
     if row["kind"] == "news":
         identity = article_identity(identity, day, body)
         if focus := focused_paragraphs(body, title, identity, day, issuer_link):
             return focus
+        headlines = {instrument: name for _, _, instrument, name in identity.mentions(title, day)}
+        if len(headlines) == 1:
+            instrument, name = next(iter(headlines.items()))
+            if any(actor == instrument for _, _, actor, _ in identity.mentions(body[:900], day)):
+                primary = ((instrument, name),)
     title_actors = news_actors(title, identity, day) if row["kind"] == "news" else ()
     if not title_actors and row["kind"] == "news" and "股份有限公司" in title:
         title_actors = tuple({i: name for _, _, i, name in identity.mentions(title, day)}.items())
@@ -418,6 +426,8 @@ def _company_facts(row, body, identity, day, relations):
                     ANAPHORA.match(unit[-1]) or CONTEXT.match(unit[-1])
                 ):
                     actors = previous
+                if not actors and primary and ISSUER_ORDER.match(unit[-1]):
+                    actors = primary
                 # A separately named company in a continuation cannot inherit the former actor.
                 if actors or mentions:
                     previous = actors if len(actors) == 1 else ()

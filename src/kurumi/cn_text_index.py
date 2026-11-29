@@ -25,6 +25,7 @@ from .cn_pit import LOCAL
 from .cn_text_corpus import (
     ANN_STYLE,
     ASSOCIATION_VERSION,
+    BACKGROUND_NARRATIVE_TOKENS,
     BUDGET_VERSION,
     CLEANING_VERSION,
     CORRECTION,
@@ -795,6 +796,7 @@ def build(args):
     config = dict(index=INDEX_VERSION, cleaning=CLEANING_VERSION, dedup=DEDUP_VERSION, budget=BUDGET_VERSION,
                   identity=ASSOCIATION_VERSION, pit=VERSION_RULE, html_parser=HTML_PARSER_VERSION,
                   evidence=EVIDENCE_VERSION, evidence_profile=args.profile, document_limits=LIMITS[args.profile],
+                  background_narrative_tokens=BACKGROUND_NARRATIVE_TOKENS,
                   lookback=LOOKBACK, tokenizer=budget.revision,
                   encoder=KARPO_CODE_REVISION, checkpoint=KARPO_MODEL_REVISION, industry_profile="strict",
                   dependency_versions={name: package_version(name)
@@ -826,6 +828,11 @@ def build(args):
                                          args.previous)
         del known
         coverage = coverage_points(scopes, states, args.source_audit, tmp, capture, news_start)
+        scope_receipts = {
+            (p.as_posix() if p.parents[2] != capture.root else p.relative_to(capture.root).as_posix()): digest
+            for p, _, digest in scopes
+        }
+        del scopes, states
         corpus = {p.relative_to(tmp).as_posix(): {"sha256": file_hash(p), "bytes": p.stat().st_size}
                   for p in sorted(tmp.rglob("*")) if p.is_file()}
         params = {"numeric": source_manifest["dataset_version"], "config": config, "corpus": corpus,
@@ -858,8 +865,7 @@ def build(args):
         month_receipts=month_receipts, reused_index_months=reused,
         source_audit=str(args.source_audit) if args.source_audit else None,
         source_scope_count=len(coverage), sources=sorted({row["source"] for row in coverage}),
-        source_scope_receipts={(p.as_posix() if p.parents[2] != capture.root else p.relative_to(capture.root).as_posix()):
-                               digest for p, _, digest in scopes},
+        source_scope_receipts=scope_receipts,
         source_inputs={str(p.resolve()): file_hash(p) for p in (
             args.source_audit, args.prior_text, capture.root / "paper-target-editions.txt",
             capture.root / "paper-target-more-company.txt", capture.root / "probes/csmar_fields.json",

@@ -7,7 +7,7 @@ import re
 from array import array
 from bisect import bisect_right
 from collections import Counter, defaultdict, deque
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -145,15 +145,20 @@ def acquire(capture, rows, cache, workers, previous_hashes, *, checkpoint=None):
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         pending = iter(rows)
-        while batch := [r for _, r in zip(range(workers * 3), pending)]:
-            active = []
-            for row in batch:
+        active = set()
+        checkpoint_at = 120
+        while True:
+            while len(active) < workers * 2 and (row := next(pending, None)) is not None:
                 source = row["provider"]
                 if source in blocked:
                     counts[(source, "deferred_after_repeated_transport_failure")] += 1
                 else:
-                    active.append(row)
-            for source, status, digest in pool.map(fetch, active):
+                    active.add(pool.submit(fetch, row))
+            if not active:
+                break
+            finished, active = wait(active, return_when=FIRST_COMPLETED)
+            for result in finished:
+                source, status, digest = result.result()
                 counts[(source, status)] += 1
                 transport_failure = status in {
                     "HTTP_401", "HTTP_403", "HTTP_429", "HTTP_502", "HTTP_503", "HTTP_504",
@@ -166,11 +171,12 @@ def acquire(capture, rows, cache, workers, previous_hashes, *, checkpoint=None):
                     if digest not in previous_hashes:
                         new.add(digest)
             processed = sum(counts.values())
-            if processed % 120 < workers * 3:
+            if processed >= checkpoint_at:
                 print(f"Processed {processed:,}, new valid originals {len(new):,}, deferred sources {sorted(blocked)}",
                       flush=True)
                 if checkpoint:
                     checkpoint(counts, new)
+                checkpoint_at = processed + 120
     return counts, new
 
 

@@ -37,6 +37,7 @@ PDF_CACHE_TAG = "pdf-cn-original-spans.v1"  # PyMuPDF 1.26.7
 ASSOCIATION_VERSION = "cn-historical-identity.v1"
 DEDUP_VERSION = "same-facts-shingles.v2"
 BUDGET_VERSION = "karpo-separated-1024.v1"
+BACKGROUND_NARRATIVE_TOKENS = 520
 PERIODIC = re.compile(r"(?:年度|半年度|第一季度|第三季度|中期|[一三]季)(?:报告|报)")
 CORRECTION = re.compile(r"更正|修订|补充|澄清|修正|更新")
 EXPLICIT_CODE = re.compile(
@@ -67,6 +68,7 @@ FACTS = re.compile(
 )
 SECTION_BENEFIT = re.compile(r"经营情况讨论|管理层讨论|经营回顾|业务概要|主营业务|重要事项|"
                              r"风险因素|未来发展|经营计划|行业格局|盈利预测|核心竞争力")
+BACKGROUND_CONTEXT = re.compile(r"^(?:但|不过|若|尚未|除非|意味着|受[^。]{1,32}影响)|主要(?:系|由于|原因)")
 ANN_STYLE = re.compile(r"公司董事会及全体董事保证|证券代码.{0,25}公告编号|特此公告")
 
 
@@ -424,7 +426,26 @@ def evidence_spans(body, *, split_long=True):
         page_offset += len(page) + 1
 
 
-def choose_spans(row, body, budget):
+def trim_background(spans, heading, budget):
+    # Keep original economic evidence and its qualifications even above the narrative target.
+    essential = {i for i, span in enumerate(spans)
+                 if (ECONOMIC.search(span[-1]) and FACTS.search(span[-1])) or BACKGROUND_CONTEXT.search(span[-1])}
+    if spans:
+        essential.add(next((i for i, span in enumerate(spans) if ECONOMIC.search(span[-1])), 0))
+    kept = [span for i, span in enumerate(spans) if i in essential]
+    left = BACKGROUND_NARRATIVE_TOKENS - budget.count(heading + "\n" + "\n".join(s[-1] for s in kept))
+    if left >= 10:
+        for i, span in enumerate(spans):
+            if i in essential:
+                continue
+            cost = budget.count(span[-1]) + 2
+            if cost <= left:
+                kept.append(span)
+                left -= cost
+    return sorted(kept)
+
+
+def choose_spans(row, body, budget, *, background=False):
     heading = source_metadata(row)
     periodic = row["document_class"] == "periodic"
     spans = list(evidence_spans(body))
@@ -462,6 +483,8 @@ def choose_spans(row, body, budget):
                     picked.append(span)
                     left -= cost + 2
         picked.sort()
+    if background and budget.count(heading + "\n" + "\n".join(span[-1] for span in picked)) > BACKGROUND_NARRATIVE_TOKENS:
+        picked = trim_background(picked, heading, budget)
     selected = heading + "\n" + "\n".join(s[-1] for s in picked)
     if not picked:
         selected = ""
@@ -476,12 +499,12 @@ def choose_spans(row, body, budget):
 
 
 def selected_text(row, body, body_hash, budget, cache):
-    key = sha(json.dumps([CLEANING_VERSION, BUDGET_VERSION, budget.revision, body_hash, row["kind"],
+    key = sha(json.dumps([CLEANING_VERSION, BUDGET_VERSION, BACKGROUND_NARRATIVE_TOKENS, budget.revision, body_hash, row["kind"],
                            row["document_class"], source_metadata(row)], ensure_ascii=False).encode())
     path = cache / "spans" / key[:2] / f"{key}.json"
     if path.is_file():
         return read_json(path)
-    selected, spans, raw_tokens, tokens, facts, kept = choose_spans(row, body, budget)
+    selected, spans, raw_tokens, tokens, facts, kept = choose_spans(row, body, budget, background=True)
     result = (selected, spans, raw_tokens, tokens, len(facts), len(kept))
     write_json(path, result)
     return result
