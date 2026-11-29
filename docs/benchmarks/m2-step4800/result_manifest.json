@@ -18,6 +18,7 @@
     "a100_validation_completion.json": "253667488967c05c8a85e425d365c6df56c0f77aa7f87f0bdb0eb99a43b18fd6",
     "ashare/calibration_temperatures.json": "ee383fbb9c883d7c75ea4f64ccff56cc388c8988e168869a241c0d3c613ecf92",
     "ashare/priority.json": "43557bd7f319d275a44784845060f4121d6d3b224f2a1d144ae847885014fab4",
+    "ashare/priority_predictions.jsonl.gz": "ef8307f8e51629668ad864d60a520ab4e33b8a47bf7ffe60d28767de901b04a0",
     "execution.json": "0ba218bfeab75651966004c04d08d295e592982ceee1049aa43375530dc70e53",
     "external/alphafin_test/metrics.json": "c9a23f1934bfcfa734b05c76c00f94e0300fb73cc158c0ac565ac0fcf0411a31",
     "external/alphafin_test/predictions.parquet": "70ab9fe0279a210a0982a56f4cd9d43864fe18c77d5f0ed610787aa3c6f5ef24",
@@ -38,7 +39,7 @@
     "external/report.md": "171c0cd5fc45faf20dcfe72d4063910269ac512208fa909ad4130718f85bf663",
     "external/run_manifest.json": "3adf847a702774e5f70012ff89af9c36346a105cd6e00db131553eebada21fdb",
     "model_manifest.json": "d373fb6e811eeb6b33df96b28c939cbad3b3a0b988064b7b33f2c0a95d3760d4",
-    "report.md": "425f2cd2e50b8d4000e5d374323f070e0014b850701ab66853e526f348083d70"
+    "report.md": "3aa55b64bc4dd81a80bf056f4655de52b75f7616d57aa11ed7f75e05e770259e"
   },
   "ashare_reference_commit": "da7cd04c090768bd08dafab0a11070711402721d",
   "step2500_archive_commit": "ed8f96296348e1b5a874b30a8fcb054f9e68710c"
