@@ -12,7 +12,7 @@
       "alphafin_test",
       "pi_round2_full"
     ],
-    "external_manifest_complete": false
+    "external_manifest_complete": true
   },
   "files_sha256": {
     "a100_validation_completion.json": "253667488967c05c8a85e425d365c6df56c0f77aa7f87f0bdb0eb99a43b18fd6",
@@ -35,6 +35,7 @@
     "external/pi_round2_full/responses.jsonl.gz": "7ce775390f9c6d7aed1109cb1285d4cf085e4c88f23fb726bef2d2bdf7cdb33b",
     "external/pi_round2_full/summary.json": "6553c98e224217861df2242690730ff0361e2ab48e3a64053f2af21c52a83ad3",
     "external/report.md": "171c0cd5fc45faf20dcfe72d4063910269ac512208fa909ad4130718f85bf663",
+    "external/run_manifest.json": "3adf847a702774e5f70012ff89af9c36346a105cd6e00db131553eebada21fdb",
     "model_manifest.json": "d373fb6e811eeb6b33df96b28c939cbad3b3a0b988064b7b33f2c0a95d3760d4",
     "report.md": "22dc6f24fabc8f6b4b7c2a432320813ea39504f2666ea8a9f120eb7bbe09c43d"
   },
