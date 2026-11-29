@@ -1,0 +1,167 @@
+{
+  "step": 4800,
+  "training_originals": 38400,
+  "planned_validation_updates": [
+    2500,
+    4800,
+    7500
+  ],
+  "release_authorized": false,
+  "source": {
+    "run_id": "m2-a1004-20261128T073527Z",
+    "step": 4800,
+    "state": "INTERMEDIATE_READY",
+    "release_authorized": false,
+    "checkpoint_meta_sha256": "0a907d5089aaff3a2bf9e862515ec5a9a77b15a939a5520e6796cfcb804d2e15",
+    "model_manifest_sha256": "d373fb6e811eeb6b33df96b28c939cbad3b3a0b988064b7b33f2c0a95d3760d4",
+    "files_sha256": {
+      "model/lora.safetensors": "8a8bb2fea70a418195f63c9f3617a36f62ababd0444c46ecf53a44c12c875c73",
+      "model/manifest.json": "d373fb6e811eeb6b33df96b28c939cbad3b3a0b988064b7b33f2c0a95d3760d4",
+      "model/probe.json": "208d534fa6412b7bd7a99c1c5ca7d039cca2e19b01a72c3129d1ce6810b98165",
+      "model/probe.plan.zlib": "9950dd73a3df0ebedbf9e8e3a1d4539da5a759e19ed3e74886e2373b0c6c1306",
+      "model/readout.safetensors": "78ee3f1ac543a4b680735e42b0de6bef821247c810b6ea73e08b8fc85a1dd5d7"
+    }
+  },
+  "validation_schedule": {
+    "run_id": "m2-a1004-20261128T073527Z",
+    "source_step": 4785,
+    "source_cursor": 20575,
+    "source_checkpoint_meta_sha256": "61065a47fdd1852276d79a1f95730614c7e95a123ef690b24f79144fadd11484",
+    "training_identity_sha256": "dd9c687246438840f713d6096ef6be34df216228090f3bee015f2022026a0f03",
+    "training_code_commit": "3ccdbf78a7599b3aaa94a89676479518ff10d193",
+    "runtime_trainer_sha256": "46fcb68a508bb5a9814e5a3a73a3b3e6a8f1f40be2c47496bcbbcbd874610ada",
+    "previous_updates": [
+      0,
+      2500,
+      5000,
+      7500
+    ],
+    "validation_updates": [
+      0,
+      2500,
+      4800,
+      7500
+    ],
+    "requested_update": 4800,
+    "release_authorized": false,
+    "scheduled_at": "2026-11-29T06:19:08.220304+00:00"
+  },
+  "verification": {
+    "prediction_rows": 3000,
+    "predictions_sha256": "308ce7fc40ed643cfd4a837375627731dd3cdd284a217e3d76805a48d35898a1",
+    "identical_weight_manifests": true
+  },
+  "validation": [
+    {
+      "model": "冻结 M1",
+      "originals": 3000,
+      "weighted_j": 3.2511485063532977,
+      "weighted_metrics": {
+        "ce": 2.6159397645449878,
+        "brier": 1.0076093093932528,
+        "rps": 0.2628081757596802,
+        "accuracy": 0.18777777777777774
+      },
+      "by_horizon": [
+        {
+          "horizon": 1,
+          "samples": 2998,
+          "ce": 2.930744411375962,
+          "brier": 1.07459887157155,
+          "rps": 0.2637392436151638,
+          "accuracy": 0.18545697131420943
+        },
+        {
+          "horizon": 5,
+          "samples": 2898,
+          "ce": 2.136815563235059,
+          "brier": 0.9048313609767239,
+          "rps": 0.22454639169078358,
+          "accuracy": 0.21808143547273978
+        },
+        {
+          "horizon": 20,
+          "samples": 2515,
+          "ce": 2.7541086100323295,
+          "brier": 1.038015009448021,
+          "rps": 0.30416085748686994,
+          "accuracy": 0.15944333996023854
+        }
+      ]
+    },
+    {
+      "model": "M2-2500",
+      "originals": 3000,
+      "weighted_j": 2.277292202194531,
+      "weighted_metrics": {
+        "ce": 1.778183938774797,
+        "brier": 0.8190563275880282,
+        "rps": 0.17916020532987179,
+        "accuracy": 0.2181666666666666
+      },
+      "by_horizon": [
+        {
+          "horizon": 1,
+          "samples": 2998,
+          "ce": 1.7810259931400825,
+          "brier": 0.8171326871750112,
+          "rps": 0.17516345149272675,
+          "accuracy": 0.22648432288192122
+        },
+        {
+          "horizon": 5,
+          "samples": 2898,
+          "ce": 1.776833103022302,
+          "brier": 0.8199207175386781,
+          "rps": 0.18089708525962542,
+          "accuracy": 0.21946169772256724
+        },
+        {
+          "horizon": 20,
+          "samples": 2515,
+          "ce": 1.7948912976039328,
+          "brier": 0.8247220901324307,
+          "rps": 0.18394140362087819,
+          "accuracy": 0.20397614314115303
+        }
+      ]
+    },
+    {
+      "model": "M2-4800",
+      "originals": 3000,
+      "weighted_j": 2.247763106306393,
+      "weighted_metrics": {
+        "ce": 1.7519804004629447,
+        "brier": 0.8164240956670705,
+        "rps": 0.17514131529629226,
+        "accuracy": 0.22566666666666663
+      },
+      "by_horizon": [
+        {
+          "horizon": 1,
+          "samples": 2998,
+          "ce": 1.768904124342496,
+          "brier": 0.8140836739794581,
+          "rps": 0.17442979782775012,
+          "accuracy": 0.23482321547698462
+        },
+        {
+          "horizon": 5,
+          "samples": 2898,
+          "ce": 1.7405429768965437,
+          "brier": 0.81019700414728,
+          "rps": 0.1764155046588865,
+          "accuracy": 0.2384403036576949
+        },
+        {
+          "horizon": 20,
+          "samples": 2515,
+          "ce": 1.7502181704191275,
+          "brier": 0.8285107499917979,
+          "rps": 0.17522873494248262,
+          "accuracy": 0.20556660039761424
+        }
+      ]
+    }
+  ]
+}
