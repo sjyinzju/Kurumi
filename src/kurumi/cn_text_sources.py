@@ -574,19 +574,26 @@ def stcn_mobile_scope(capture, day, sections=STCN_SECTION):
                     for item in board.get("list") or ():
                         identifier = str(item.get("nsid") or "")
                         title = (item.get("title") or "").strip()
-                        if (not identifier.isdecimal() or not title or item.get("pubtime") != str(day)
+                        published = item.get("pubtime")
+                        try:
+                            article_day = date.fromisoformat(published or "")
+                        except (TypeError, ValueError):
+                            continue
+                        if (not identifier.isdecimal() or not title or published != article_day.isoformat()
+                                or article_day < day
                                 or item.get("url") != f"{day}/{identifier}.json"):
                             continue
                         observed.add(board["pageid"])
                         records[identifier] = dict(kind="news", provider=STCN_SOURCE, publisher="证券时报",
                             source_doc_id=identifier, source_url=STCN_MOBILE + item["url"], title=title,
-                            published_raw=day.isoformat(), time_evidence="official dated mobile edition and article ID",
+                            published_raw=published, time_evidence="official mobile edition and exact article publication date",
                             section=f"第{board['pagenumber']}版{board['pagename']}", index_ref=index["raw_ref"],
                             index_hash=index["raw_hash"], retrieved_at=index["retrieved_at"])
             if observed != wanted:
                 complete, reason = False, index.get("failure_reason") or "board_article_links_missing"
     status = ("ok" if records else "empty") if complete else ("partial" if records else "failed")
-    result = scope_row(STCN_SOURCE, "news", key, day, day, status, receipts, list(records.values()),
+    through = max((date.fromisoformat(row["published_raw"]) for row in records.values()), default=day)
+    result = scope_row(STCN_SOURCE, "news", key, day, through, status, receipts, list(records.values()),
                        complete=complete, reason=reason)
     write_json(path, result)
     return result

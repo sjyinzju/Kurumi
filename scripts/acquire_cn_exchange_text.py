@@ -153,6 +153,10 @@ def main():
         existing.update(new)
         print(scope["scope_key"], scope["query_status"], scope["returned_count"],
               {state: n for (_, state), n in counts.items()}, flush=True)
+        source = config.exchange + "-disclosure"
+        if counts.get((source, "deferred_after_repeated_transport_failure")) or counts.get((source, "HTTP_429")):
+            print(f"Attachment acquisition deferred for {source}; dated directory receipts retained", flush=True)
+            break
 
 
 if __name__ == "__main__":

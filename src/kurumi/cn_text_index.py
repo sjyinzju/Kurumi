@@ -634,7 +634,7 @@ class Selector:
         return news, announcements, n, a, selection, news_parts, announcement_parts
 
 
-def index_samples(con, numeric, output, selector, coverage, sample_range, previous, index_seed):
+def index_samples(con, numeric, output, selector, coverage, sample_range, previous, index_seed, resume_stage=None):
     root = output / "sample_text_index"
     sample_glob = glob_table(numeric, "samples").replace("'", "''")
     start, end = sample_range
@@ -679,16 +679,22 @@ def index_samples(con, numeric, output, selector, coverage, sample_range, previo
         calendar = [sorted((k, sorted({doc_digests[r] + r for r in refs}))
                            for k, refs in selector.calendar[when].items()) for when in dates]
         fingerprint = sha(json.dumps([index_seed, str(lo), str(hi), calendar, guarantees], default=str).encode())
-        old = prior_months.get(month)
+        progress = output / ".month-progress" / f"{month}.json"
+        origin, old = previous, prior_months.get(month)
+        if resume_stage and (not old or old["dependencies"] != fingerprint):
+            saved = resume_stage / progress.relative_to(output)
+            if saved.is_file():
+                origin, old = resume_stage, read_json(saved)
         if old and old["dependencies"] == fingerprint:
-            existing = previous / part.relative_to(output)
-            if file_hash(existing) != old["sha256"]:
-                raise ValueError(f"Previously verified text index was modified: {month}")
+            existing = (origin / part.relative_to(output)).resolve()
+            if not existing.is_relative_to(origin.resolve()) or file_hash(existing) != old["sha256"]:
+                raise ValueError(f"Reusable text index does not match its receipt: {month}")
             try:
                 os.link(existing, part)
             except OSError:
                 shutil.copyfile(existing, part)
             month_receipts[month] = old
+            write_json(progress, old)
             for split, news, ann, n in old["status_counts"]:
                 counts[(split, news, ann)] += n
             reused += 1
@@ -770,6 +776,7 @@ def index_samples(con, numeric, output, selector, coverage, sample_range, previo
             "SELECT split,news_status,announcement_status,count(*) FROM text_month GROUP BY ALL"
         ).fetchall()
         month_receipts[month] = dict(dependencies=fingerprint, status_counts=monthly, sha256=file_hash(part))
+        write_json(progress, month_receipts[month])
         for split, news, ann, n in monthly:
             counts[(split, news, ann)] += n
         con.unregister("active")
@@ -791,6 +798,11 @@ def build(args):
         raise ValueError("The read-only prior capture and current capture must be distinct")
     args.output.mkdir(parents=True, exist_ok=True)
     args.cache.mkdir(parents=True, exist_ok=True)
+    resume_stage = getattr(args, "resume_stage", None)
+    resume_stage = resume_stage.resolve() if resume_stage else None
+    if resume_stage and (resume_stage.parent != args.output.resolve() or not resume_stage.name.startswith(".build-")
+                         or not (resume_stage / ".month-progress").is_dir()):
+        raise ValueError("Resumption requires an unfinished sibling build with month receipts")
     tmp = Path(tempfile.mkdtemp(prefix=".build-", dir=args.output))
     budget = NativeBudget(args.tokenizer)
     code_dir = Path(__file__).parent
@@ -845,7 +857,7 @@ def build(args):
         selector = Selector(docs, budget, version)
         index_seed = sha(json.dumps([config, pinned_files, [str(x) for x in selected_range]], sort_keys=True).encode())
         sample_stats, month_receipts, reused = index_samples(con, numeric, tmp, selector, coverage, selected_range,
-                                                            args.previous, index_seed)
+                                                            args.previous, index_seed, resume_stage)
     index_files = sorted((tmp / "sample_text_index").rglob("*.parquet"))
     if not index_files or sum(pq.ParquetFile(p).metadata.num_rows for p in index_files) != sum(
         row["samples"] for row in sample_stats
@@ -882,6 +894,10 @@ def build(args):
         documents=counts, model_eligible_versions=len(docs), sample_status_distribution=sample_stats, files=corpus,
     )
     write_json(tmp / "manifest.json", manifest)
+    progress_directory = tmp / ".month-progress"
+    for receipt in progress_directory.glob("*.json"):
+        receipt.unlink()
+    progress_directory.rmdir()
     if args.stage_only:
         print(tmp.resolve(), flush=True)
         return tmp
@@ -900,6 +916,7 @@ def main():
     p.add_argument("--prior-capture", type=Path, help="Read-only earlier scopes and archived originals")
     p.add_argument("--text-store", type=Path, help="Shared text-only content store for both captures")
     p.add_argument("--stage-only", action="store_true", help="Leave verified shards staged for in-place publication")
+    p.add_argument("--resume-stage", type=Path, help="Reuse verified months from an unfinished sibling build")
     p.add_argument("--previous", type=Path, help="Reuse index months with identical verified dependencies")
     p.add_argument("--prior-cache", type=Path, help="Read-only cache of PyMuPDF extraction by original SHA-256")
     p.add_argument("--tokenizer", type=Path, required=True)

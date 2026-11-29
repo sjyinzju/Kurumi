@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from .cn_text_corpus import ECONOMIC, SPACE, evidence_spans, normalized_body, source_metadata
 from .cn_text_sources import sha
 
-EVIDENCE_VERSION = "cn-company-evidence.v5"
+EVIDENCE_VERSION = "cn-company-evidence.v6"
 LIMITS = {
     "conservative": {"news": 920, "event": 880, "periodic": 740},
     "compact": {"news": 256, "event": 288, "periodic": 224},
@@ -54,6 +54,8 @@ CHROME = re.compile(
     r"详见.{0,16}(?:指定|巨潮|披露)|证券代码.{0,24}公告编号"
 )
 PROCEDURAL = re.compile(r"审议通过.{0,20}议案|通过.{0,15}年度报告")
+VOTE_TURNOUT = re.compile(r"^(?:其中\s*[:：]\s*)?通过(?:现场(?:和|及)网络|现场|网络)投票的股东"
+                          r"[^。！？]{0,130}(?:表决权股份|有表决权股份)[^。！？]*[。！？]?$")
 SENTENCE = re.compile(r"[^。！？]+[。！？]*")
 COMPARISON = re.compile(r"相较|相比|比较|与.{0,16}(?:相同|类似)|包括|例如|等多家")
 REFERENCE_ONLY = re.compile(r"(?:据|参照|参考|包括|例如|截至|来自|援引|相较于|相比于)\s*$")
@@ -65,6 +67,7 @@ ROLE_ACTION = re.compile(r"立案|调查|处罚|罚款|处以|责令|起诉|被�
 SHARED_ROLE = re.compile(r"^\s*(?:与|同|及|和|、)\s*$")
 SHARED_OUTCOME = re.compile(r"^[^。！？；，、]{0,54}(?:均|皆|共同)(?=.{0,20}(?:增长|下降|实现|完成|获得|收到|"
                             r"签署|签订|投产|增持|减持|超过|达到|为|被|承担|提供|已|拟|将))|"
+                            r"^(?:的)?(?:股份|股权)(?:比例|占比)各自(?:低于|超过|不低于)|"
                             r"^等(?:上市)?公司[^。！？；，、]{0,55}(?:业绩.{0,12}(?:修正|下修|上修)|"
                             r"签署|签订|收到监管|获准发行)")
 STAKE_ROLE = re.compile(r"(?:受让|收购|持有|获配|认购|获得|增持|减持|转让|出让|控制)(?:的)?(?:标的)?\s*$")
@@ -77,7 +80,18 @@ ISSUER_ORDER = re.compile(r"^(?:(?:近日|近期|日前|目前|报告期内)[，
                           r"(?:已|新)?(?:获得|接获|收到|中标|承接)[^。！？；]{2,100}(?:订单|合同|项目)")
 NAMED_STATEMENT = re.compile(r"^(?:曾|此前|近日)?(?:公开|在(?:互动平台|业绩说明会|公告中))?"
                              r"(?:称|表示|披露|指出)[，,：:]")
+ISSUER_DISCLOSURE = re.compile(
+    r"^\s*(?:[（(]\s*\d{6}\s*[）)]\s*)?"
+    r"(?:(?:20\d{2}年)?\d{1,2}月\d{1,2}日(?:早间|午间|晚间|上午|下午)?|近日|日前|今日|昨晚)?"
+    r"\s*(?:已|正式)?(?:披露|公告|公布|发布)\s*[,，:：]"
+)
+ARCHIVE_ARTICLE_MARKER = re.compile(r"(?<![=])={5,}\s*文章(?:里面的图片|内容)(?:end)?\s*={5,}", re.I)
 DECLARED_OUTCOME = re.compile(r"主要产品为|已经应用(?:到|于)|(?:已|正常)量产交付")
+CONTRACT_RISK = re.compile(
+    r"^(?:若|如若|如果|一旦)[^。！？]{0,64}(?:合同|协议|交易|项目)"
+    r"(?=[^。！？]{0,100}(?:费用|支出|成本|损失|赔偿))"
+    r"[^。！？]{0,100}(?:承担|视作|视为|计入|不予补偿|不再退还)"
+)
 CONTINUED_PERIOD = re.compile(r"^(?:第?[一二三四1-4]季度|\d{1,2}月\d{1,2}日|度)")
 WRAPPED_FINANCIAL_WORDS = frozenset({"余额", "金额", "数量", "占比", "净利", "股份", "合计"})
 UNSAFE_COLUMNS = re.compile(r"[\u3400-\u9fff] {3,}[\u3400-\u9fff]|\d {3,}[-+−]?\d")
@@ -86,8 +100,10 @@ METRIC_NAME = (r"(?:营业(?:总)?收入|归属于.{0,24}(?:净利润|权益)|�
                r"经营活动.{0,12}现金流|(?:总)?资产(?:总计|总额)?|负债(?:合计|总计|总额)?|"
                r"(?:加权平均)?净资产(?:收益率)?|[基本稀释]{2}每股收益|销售毛利率|"
                r"研发投入(?:合计)?|分部收入|主营业务成本|分部利润)")
-METRIC_ROW = re.compile(r"^\s*" + METRIC_NAME + r"[^\d\n\f]{0,32}(?:[ \t]{2,}|\|)\s*[-−+]?\d[^\n\f]*$")
-WRAPPED_METRIC_NAME = re.compile(r"^\s*" + METRIC_NAME + r"\s*(?:[（(](?:万)?元[）)])?\s*$")
+METRIC_LABEL_PREFIX = r"(?:(?:[一二三四五六七八九十]+|[1-9]\d?)\s*[、.)）]\s*|其中\s*[:：]\s*)?"
+METRIC_ROW = re.compile(r"^\s*" + METRIC_LABEL_PREFIX + METRIC_NAME
+                        + r"[^\d\n\f]{0,32}(?:[ \t]{2,}|\|)\s*[-−+]?\d[^\n\f]*$")
+WRAPPED_METRIC_NAME = re.compile(r"^\s*" + METRIC_LABEL_PREFIX + METRIC_NAME + r"\s*(?:[（(](?:万)?元[）)])?\s*$")
 WRAPPED_METRIC_VALUES = re.compile(r"^\s*[-−+]?\d[\d,.+%−-]*(?:\s{2,}|\s*\|\s*)[-−+]?\d")
 PERIOD_COLUMNS = re.compile(r"本报告期|本季度|本期金额|本期发生额|年初至报告期末|本期末|本报告期末|本年末|"
                             r"第一季度(?=[^\n\f]{0,80}(?:第二|第三|第四)季度)")
@@ -116,9 +132,9 @@ def normal_literal(text):
 
 
 def substantive(text):
-    if len(text) < 12 or CHROME.search(text):
+    if len(text) < 12 or CHROME.search(text) or VOTE_TURNOUT.fullmatch(text):
         return False
-    if DISCLOSED_OUTCOME.search(text):
+    if DISCLOSED_OUTCOME.search(text) or CONTRACT_RISK.search(text):
         return True
     subject = SUBJECT.search(text)
     if MARKET_ONLY.search(text) and not OPERATING_SUBJECT.search(text) and not ECONOMIC.search(text):
@@ -136,6 +152,7 @@ def policy_template(text):
 
 
 def prose_text(literal):
+    literal = ARCHIVE_ARTICLE_MARKER.sub(" ", literal)
     return SPACE.sub(" ", CHINESE_WRAP.sub("", literal)).strip()
 
 
@@ -198,7 +215,7 @@ def fragments(body, *, complete_prose):
             for following in parts[i + 1:i + 3]:
                 follow_text = prose_text(following[0])
                 if ((complete_prose and not CLAUSE_END.search(follow_text)) or not CONTEXT.match(follow_text)
-                        or UNSAFE_COLUMNS.search(following[0])):
+                        or UNSAFE_COLUMNS.search(following[0]) or VOTE_TURNOUT.fullmatch(follow_text)):
                     break
                 final = following.end()
             yield (start + part.start(), start + final, page,
@@ -300,7 +317,15 @@ def news_actors(text, identity, day, matches=None):
         intro = re.split(r"[,，；。！？]", text[:start])[-1]
         tail = text[end:]
         lead = re.split(r"[。；！？]", tail, maxsplit=1)[0]
-        verb = PREDICATE.search(lead) or (OBSERVED_ACTION.search(lead) if BUSINESS_CONTEXT.search(text) else None)
+        verb = PREDICATE.search(lead)
+        if not verb:
+            published = ISSUER_DISCLOSURE.match(lead)
+            competing_issuer = any(end <= pos < end + len(lead) and other != instrument
+                                   for pos, _, other, _ in matches)
+            if published and not competing_issuer and substantive(text):
+                verb = published
+            elif BUSINESS_CONTEXT.search(text):
+                verb = OBSERVED_ACTION.search(lead)
         localized = re.split(r"[,，；。！？]", lead, maxsplit=1)[0]
         if COMPARISON.search(intro) or COMPARISON.match(lead):
             continue
