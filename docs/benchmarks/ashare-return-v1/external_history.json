@@ -1,0 +1,26 @@
+{
+  "karpo-m0": {
+    "run": "m0-20261125T034500Z",
+    "manifest_sha256": "afd5f4705d3c0f5b6128e4ce6913697cad192d4252a7d89100bad4a2c489db1e",
+    "report_sha256": "c847c1aeeaedaa8080f43cb4795c661b9a3ac03a5de7acaa833ff0ae93bf991d",
+    "status": "COMPLETE",
+    "datasets": {
+      "finben_bigdata": "5c568650e6a4f9d14ee2cc0bccfaa46914b2c0185f9b630caee4021bf1345090",
+      "finben_acl": "d64663f3a58a2fff1db1fab263f2c83f0fe18709f728295bc2d3730b5a6f3cd0",
+      "alphafin_test": "f9618b5c13d19441d2853c20461b60e49f455c7252891c982993bcef731cc7ab",
+      "pi_round2_full": "797cdcd7c41b3f33abdbf2377e96906310410807897503c53ef3ddffbefee259"
+    }
+  },
+  "karpo-m1": {
+    "run": "m1-eval-20261125T071740Z",
+    "manifest_sha256": "7babc2ae62772f952efb4609fd8c9534d0f168f7fa223a9ae7e0525619173b11",
+    "report_sha256": "fd74eb6ef9ac6339ad72812ab76bd845d28b7d0b9a4fc32c74159bf731d426e9",
+    "status": "COMPLETE",
+    "datasets": {
+      "finben_bigdata": "820ba08d7a4193622ee083164afffc7d1097cd31193c72df429f8c3f0863e101",
+      "finben_acl": "bc62c5a60962b2029d8dca854b9cb4a9bf547bf6ed07037603b02c2fa049f138",
+      "alphafin_test": "e42a5a2fced695e264a25d40e96ea2c99169c87af2bce95fd7536511751053af",
+      "pi_round2_full": "49c564b725c94c6e74c24b6b4bc460d342c4990e30b895a876ca41ce96e58937"
+    }
+  }
+}

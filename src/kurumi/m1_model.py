@@ -38,6 +38,11 @@ class LoRALinear(nn.Module):
         self.B = nn.Parameter(torch.zeros(base.out_features, rank, **args))
         nn.init.kaiming_uniform_(self.A, a=math.sqrt(5))
 
+    @property
+    def out_features(self):
+        """Projection width used by native inference kernel selection."""
+        return self.base.out_features
+
     def forward(self, x):
         update = F.linear(F.linear(x, self.A.to(x.dtype)), self.B.to(x.dtype))
         base = self.base(x)

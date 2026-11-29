@@ -1,0 +1,28 @@
+{
+  "benchmark": "Kurumi A-share Return Benchmark v1",
+  "schema": "kurumi-ashare-return-v1",
+  "source": {
+    "v3_final_commit": "b5ceff6191d488557f4f804a1f4f194d1efbc4c1",
+    "package_manifest_sha256": "0540ef90859b474aa19041ae59cd75df93ef8bd3a0a033b728b0dabc14aee36f",
+    "pool_manifest_sha256": "d439dba01790f375d04835aacba77d801b437b6f6eb39b0aa81ebfb6f62ec9d8"
+  },
+  "calibration": {"start": "2024-07-01", "end": "2024-12-31", "label_end": "2024-12-31", "size": 2000, "seed": 172024},
+  "test": {"start": "2025-01-01", "end": "2026-06-30", "label_end": "2026-07-31", "size": 6000, "seed": 172025},
+  "test_priority": {"size": 1000, "seed": 172026},
+  "training_prior": {"start": "2015-01-01", "end": "2023-12-31", "label_end": "2023-12-31"},
+  "encoding_seed": 17,
+  "model": {
+    "repo_id": "MachinePulseAI/karpo-decision-31B",
+    "revision": "b8e6fd7463cea8662c556d6257955d7ef9c10d19",
+    "provenance_sha256": "a5fd5df3146f085b516fe9088e2231a00e1c19434e4148d459360399f4a0aed7",
+    "tokenizer_sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+    "native_revision": "6600011eb5cf46232d056ec0717dc726146d29de",
+    "m1_train_run_id": "m1-finance-20261125T071740Z",
+    "m1_selected_epoch": 1,
+    "m1_manifest_sha256": "95f4d8ee0d00e76b5fda201c3ce6339eaa813d8ce86ccda4d91c43da76d355ed",
+    "m1_weights_sha256": {
+      "lora": "a182cc9b865e7f8fb99eceb8bb829c786c2b35ad7448e84ecc31dba1d83e7f8e",
+      "readout": "dcc862d86220cb3044a8e20a829575974fd259da700fb5ce9f8ad0922b0eb8cf"
+    }
+  }
+}

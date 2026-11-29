@@ -1,0 +1,53 @@
+{
+  "base_code_commit": "212d91282dc551f35289fb154b45cfb52100c714",
+  "jobs": [
+    {
+      "job_id": "4439",
+      "nodes": 2,
+      "payload_sha256": "02edcb4d9d4607b447a6ef8005a8966ce6c9c5676754bb3ac425b2efaca84605"
+    },
+    {
+      "job_id": "4441",
+      "nodes": 2,
+      "payload_sha256": "d6a456d895f1210e749a82ffd149837a7a8ee7ed9d755ec3706b30110148c5bc"
+    }
+  ],
+  "slurm_fields": [
+    "job_id",
+    "state",
+    "exit_code",
+    "elapsed_seconds",
+    "nodes",
+    "start_utc",
+    "end_utc"
+  ],
+  "slurm_accounting": [
+    [
+      "4439",
+      "FAILED",
+      "15:0",
+      "694",
+      "pgx[02-03]",
+      "2026-11-28T16:23:27",
+      "2026-11-28T16:35:01"
+    ],
+    [
+      "4441",
+      "REQUEUED",
+      "0:0",
+      "14218",
+      "pgx[02-03]",
+      "2026-11-28T16:38:11",
+      "2026-11-28T20:35:09"
+    ],
+    [
+      "4441",
+      "COMPLETED",
+      "0:0",
+      "14106",
+      "pgx[02-03]",
+      "2026-11-28T20:37:42",
+      "2026-11-29T00:32:48"
+    ]
+  ]
+}

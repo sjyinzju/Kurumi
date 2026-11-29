@@ -1,0 +1,30 @@
+{
+  "schema": "kurumi-ashare-return-v1",
+  "inputs": {
+    "selection.json": "2fca991ee982ebdb252d59d72dca181a0c6b0bb9fd14403cd9e6604f9edc2e52",
+    "samples.parquet": "ec1e3a5ae5ac9aa107d2ca4e8add3b8d5a094dd987cbca756e15a32155294131",
+    "native.sqlite": "55536a24455bb79ad72827de45ee873ebc55773b5007bfdad4e4b2b7999f135b"
+  },
+  "source": {
+    "v3_final_commit": "b5ceff6191d488557f4f804a1f4f194d1efbc4c1",
+    "package_manifest_sha256": "0540ef90859b474aa19041ae59cd75df93ef8bd3a0a033b728b0dabc14aee36f",
+    "pool_manifest_sha256": "d439dba01790f375d04835aacba77d801b437b6f6eb39b0aa81ebfb6f62ec9d8"
+  },
+  "files_sha256": {
+    "input_manifest.json": "a5ff3461772783a1ee535345c1189535f962d6f7f631c9af3f4418b186b806e4",
+    "metrics.csv": "768e2a228a4a9e109728ecc1d5394d3873fa574ca04b128e87554c3491996840",
+    "metrics.json": "76e82058c6ad0bbb1aa0ce6335fa42e84ae80e834c201ad6231391db890856ef",
+    "models.json": "41c43e75ae671e06f18162ed6bd8baa6ef0f3978ed45d419f9b9cb05d7f48605",
+    "paired.json": "7c2e9138b4b9fc38822394be2ea0576303dfa3910b44fc3622964f3efe28574a",
+    "paired_samples.parquet": "44f3f765e50da1b2cf9297e3d5da07c1ef8fb3dc74ba2ef96ba608719c1e8883",
+    "predictions_m0.parquet": "124b61bf05ac1fbf5affb23a27ded034d088c58608c1f7f62c9ebd49d7ed8358",
+    "predictions_m1.parquet": "23434a6c3f29e91c50e977d95a544f3a319eaaeaa4063cecc191c917cac79e65",
+    "report.md": "0ad7c68461a7aa32fbdcc067f7f3ec56f4cb252448c4e0ac1ed7e577af94dbd1",
+    "samples.parquet": "ec1e3a5ae5ac9aa107d2ca4e8add3b8d5a094dd987cbca756e15a32155294131",
+    "selection.json": "2fca991ee982ebdb252d59d72dca181a0c6b0bb9fd14403cd9e6604f9edc2e52",
+    "temperatures.json": "a9143b35f36ac5ce3726f6c54fa2c0dabab71392557ec9db3070e4e4a809931c",
+    "throughput_batches.csv": "4cd6f603769693c24f8c98865e46781521234e4c1d859ee9b324cd095fbc27e0",
+    "external_history.json": "342e2457135cebd0eb325335f14c2181e7268e960a376cf1e91b6cb4457d69c6",
+    "execution.json": "bd57f0bb9cf197e4c19b397c3fc07896aede0c9cd33c819a7ec26e57ffb434c9"
+  }
+}

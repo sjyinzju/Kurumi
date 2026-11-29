@@ -1,0 +1,55 @@
+{
+  "fitting_split": "calibration",
+  "limits": [
+    0.01,
+    100.0
+  ],
+  "models": {
+    "m0": {
+      "1": {
+        "temperature": 16.59838126195057,
+        "valid_calibration_targets": 1999,
+        "nll_raw": 3.2066657074628253,
+        "nll_calibrated": 1.939545564185521,
+        "at_bound": false
+      },
+      "5": {
+        "temperature": 6.236438005313234,
+        "valid_calibration_targets": 1930,
+        "nll_raw": 2.442997512989293,
+        "nll_calibrated": 1.9217035481846674,
+        "at_bound": false
+      },
+      "20": {
+        "temperature": 17.509338246399487,
+        "valid_calibration_targets": 1722,
+        "nll_raw": 2.9847995193149135,
+        "nll_calibrated": 1.9408151106096987,
+        "at_bound": false
+      }
+    },
+    "m1": {
+      "1": {
+        "temperature": 12.60505947123976,
+        "valid_calibration_targets": 1999,
+        "nll_raw": 2.87782521951511,
+        "nll_calibrated": 1.9376345493708282,
+        "at_bound": false
+      },
+      "5": {
+        "temperature": 3.7980859702688097,
+        "valid_calibration_targets": 1930,
+        "nll_raw": 2.1744129124838967,
+        "nll_calibrated": 1.9041336678169534,
+        "at_bound": false
+      },
+      "20": {
+        "temperature": 15.368634238490941,
+        "valid_calibration_targets": 1722,
+        "nll_raw": 2.739974194613422,
+        "nll_calibrated": 1.9411519399368673,
+        "at_bound": false
+      }
+    }
+  }
+}
