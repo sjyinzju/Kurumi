@@ -322,7 +322,8 @@ def scoped_files(run, names):
         relative = PurePosixPath(name)
         if len(relative.parts) < 2 or relative.parts[0] not in SCOPE or name in files:
             raise ValueError(f"invalid or duplicate sealed artifact: {name}")
-        if relative.name not in {".metadata", "SHA256SUMS"} and relative.suffix not in ALLOWED_SUFFIXES:
+        profile_trace = relative.parts[0] == "provenance" and relative.name.endswith(".trace.json.gz")
+        if relative.name not in {".metadata", "SHA256SUMS"} and relative.suffix not in ALLOWED_SUFFIXES and not profile_trace:
             raise ValueError(f"unexpected artifact type: {name}")
         files[name] = same_run_path(run, name)
     return files
