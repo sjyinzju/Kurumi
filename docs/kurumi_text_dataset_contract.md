@@ -76,7 +76,9 @@ $stagedText = & $pythonText -m kurumi.cn_text_index --numeric $anchorText @archi
 & $pythonText scripts/publish_cn_text_update.py --current $textDirectory --staged $stagedText --expected $priorManifest --verification "$workText/verify.json" --output "$workText/publication.json"
 ~~~
 
-增量采集使用 `scripts/acquire_cn_text_gaps.py`。队列优先处理完整定期报告、冻结样本的正文缺口和重要事件，随后继续处理其余已知目录。可选试采数量由调用方指定，默认范围按已知来源收据续跑。巨潮跨日期区间发现页码重置时按日期拆分。沪深交易所目录使用 `scripts/acquire_cn_exchange_text.py`，上交所目录用于定位公告原件。证券时报使用 `kurumi.cn_text_sources STCN-paper --mobile-editions` 读取官方移动版，其他报纸读取原始电子报。
+增量采集使用 `scripts/acquire_cn_text_gaps.py`。队列优先处理完整定期报告、冻结样本的正文缺口和重要事件，随后继续处理其余已知目录。`--numeric` 按固定监督母集的真实无公告日期估计可补足样本，`--priority-samples` 接收冻结清单。可选试采数量由调用方指定，默认范围按已知来源收据续跑。巨潮跨日期区间发现页码重置时按日期拆分。沪深交易所目录使用 `scripts/acquire_cn_exchange_text.py`，上交所目录用于定位公告原件。证券时报使用 `kurumi.cn_text_sources STCN-paper --mobile-editions` 读取官方移动版，其他报纸读取原始电子报。
+
+`scripts/acquire_cn_sina_reports.py` 补充新浪年报存档中的可读原文。存档日期、证券代码、报告年度及修订标记与巨潮目录匹配，另验正文封面和财务正文。按日期精度时点入库，翻页依据实际文档 ID 检测重复。结构化 HTML 与预排版文字沿用同一正文对象和收据存储。
 
 完整性验收核对全文哈希、历史收据、证据偏移、逐月样本键和时点、通道预算、原生加载及缓存重放。覆盖比较用固定监督分母，另验 V3 及实际冻结清单。新增信息规则估计与独立语义审阅分别登记。固定事实对照使用 `scripts/review_cn_text_update.py --fixed-statistics docs/cn_text_current_stats.json` 中的原始锚点指纹。
 

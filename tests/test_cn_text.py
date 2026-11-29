@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 from kurumi.cn_text_corpus import Deduplicator, IdentityHistory, choose_spans, html_body, publication
@@ -57,6 +58,41 @@ def test_duplicate_guard_keeps_amount_and_event_stage_changes():
     edited_stage = v1.replace("尚未收到付款", "已完成付款")
     assert dup.group("amount", "announcement", "重大合同", edited_amount, relations, d)[1] is None
     assert dup.group("progress", "announcement", "重大合同", edited_stage, relations, d)[1] is None
+
+
+def test_annual_archive_stops_when_pages_repeat_the_same_original(tmp_path, monkeypatch):
+    import threading
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import acquire_cn_sina_reports as archive
+    from kurumi.cn_text_sources import read_json
+
+    requested, collected = [], []
+    page = '''<table><tr>
+      <td><a href="/corp/view/vCB_AllBulletinDetail.php?id=123">公司2019年年度报告</a>
+      <a href="http://file.finance.sina.com.cn/archive/2020-04-17/123.PDF">查看PDF公告</a></td>
+      <td>2020-04-17</td></tr></table>'''
+
+    def fetch(*_, params):
+        requested.append(params["page_index"])
+        return {"query_status": "ok", "raw_ref": "catalog", "raw_hash": "digest", "retrieved_at": "receipt"}
+
+    capture = SimpleNamespace(
+        fetch=fetch,
+        read=lambda _: (page + f'<a href="?ftype=ndbg&stock_str=603000&page_index={requested[-1]+1}">下一页</a>').encode(),
+        scope=lambda _, key: tmp_path / f"{key}.json",
+    )
+    monkeypatch.setattr(archive, "fetch_report", lambda _, row, stop: collected.append(row["source_doc_id"]) or "ok")
+    expected = {("2020-04-17", ("2019", "")): {
+        "exchange": "SSE", "symbol": "603000", "title": "2019年年度报告",
+        "source_url": "https://static.cninfo.com.cn/finalpage/2020-04-17/1.PDF",
+    }}
+    archive.collect_issuer(capture, expected, threading.Event())
+    assert requested == [1, 2]
+    assert collected == ["123"]
+    receipt = read_json(tmp_path / "annual-SSE-603000.json")
+    assert receipt["failure_reason"] == "archive_repeated_page"
+    assert receipt["returned_count"] == 1
 
 
 def test_old_codes_and_renamed_or_delisted_company_must_match_the_historical_date():
