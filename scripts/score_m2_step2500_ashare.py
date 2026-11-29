@@ -1,4 +1,4 @@
-"""Score the step 2500 ledger against the published A-share v1 forecasts."""
+"""Score a pinned interim M2 ledger against the published A-share v1 forecasts."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from score_ashare_return_benchmark import (
 )
 
 from kurumi.cn_efficiency_data_v2 import CLASSES, file_sha
-from kurumi.m2_step2500 import MANIFEST_SHA256, MODEL_KEY
+from kurumi.m2_step2500 import MANIFEST_SHA256, MODEL_KEY, UPDATE
 from kurumi.numeric_math import HORIZONS
 
 PRIOR = ("train_frequency", "prior")
@@ -53,20 +53,20 @@ def old_forecasts(path, samples, targets, key, temperature, manifest):
     return arrays
 
 
-def write_report(path, rows, pairs, temp, model):
+def write_report(path, rows, pairs, temp, model, *, model_key=MODEL_KEY, update=UPDATE):
     overall = [r for r in rows if r["group_type"] == "overall" and r["horizon"] == "all"]
-    headline = [r for r in overall if r["model"] in (MODEL_KEY, "train_frequency")]
+    headline = [r for r in overall if r["model"] in (model_key, "train_frequency")]
     raw, cal, prior = headline
     delta = {baseline: next(row for row in records if row["group_type"] == "overall" and row["horizon"] == "all"
                             and row["method"] == "calibrated")
              for baseline, records in pairs.items()}
-    key = "delta_" + MODEL_KEY + "_minus_"
+    key = "delta_" + model_key + "_minus_"
     m1 = delta["m1"]
     lo, hi = m1["j_month_bootstrap_95"]
     runtime = model["throughput"]
     fit = " / ".join(f"{temp[str(h)]['temperature']:.5f}" for h in HORIZONS)
     lines = [
-        "# M2-step2500 · A 股收益预测", "",
+        f"# M2-step{update} · A 股收益预测", "",
         "沿用公开的 Kurumi A-share Return Benchmark v1，同一 2,000 条校准样本与 6,000 条测试样本。"
         "测试共有 17,971 个有效期限。M0 和 M1 取自原发布的预测文件。"
         "M2 同样使用 V3 final 30 因子、完整 60 日行情和七档目标。", "",
@@ -81,13 +81,13 @@ def write_report(path, rows, pairs, temp, model):
         *metric_table([r for r in rows if r["group_type"] == "market_state" and r["horizon"] == "all"], {"group"}), "",
         f"GB10 完整前向吞吐为 {runtime['tokens_per_second']:.2f} tokens/s，包含 {runtime['tokens']:,} 个有效 tokens。"
         "使用与单原样本参照通过 logits 和概率核对的执行配置。 [模型身份和性能](model.json)", "",
-        "[逐样本 logits 与概率](predictions_m2_step2500.parquet) · [逐目标 M2–M1 配对](paired_samples.parquet) · "
+        f"[逐样本 logits 与概率](predictions_{model_key}.parquet) · [逐目标 M2–M1 配对](paired_samples.parquet) · "
         "[分期限 × 行情指标](metrics.csv) · [总体与分组配对](paired.json)", "",
     ]
     path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 
-def run(history, ledger, output):
+def run(history, ledger, output, *, model_key=MODEL_KEY, update=UPDATE, manifest_sha256=MANIFEST_SHA256):
     manifest = json.loads((history / "result_manifest.json").read_bytes())
     files = manifest["inputs"]
     for name in ("samples.parquet", "selection.json", "input_manifest.json", "temperatures.json", "metrics.json"):
@@ -101,14 +101,15 @@ def run(history, ledger, output):
     if (cal.sum(), test.sum(), (y[test] >= 0).sum()) != (2000, 6000, 17971):
         raise ValueError("Unexpected paired A-share denominators")
     native = json.loads((history / "input_manifest.json").read_bytes())["native"]
-    logits, records, model, batches = collect(ledger, samples, files, MODEL_KEY, native["effective_tokens"]["compact"])
-    if model["model"]["model"]["interim"]["model_manifest_sha256"] != MANIFEST_SHA256:
-        raise ValueError("A-share ledger did not use the pinned M2 step 2500 weights")
+    logits, records, model, batches = collect(ledger, samples, files, model_key, native["effective_tokens"]["compact"])
+    interim = model["model"]["model"]["interim"]
+    if interim["model_manifest_sha256"] != manifest_sha256 or interim["update"] != update:
+        raise ValueError(f"A-share ledger did not use the pinned M2 step {update} weights")
     fit = fit_temperatures(logits[cal], y[cal], w[cal])
     old_temperatures = json.loads((history / "temperatures.json").read_bytes())["models"]
     logp = {(key, method): value for key in ("m0", "m1") for method, value in
             zip(VARIANTS, old_forecasts(history, samples, y, key, old_temperatures[key], manifest), strict=True)}
-    logp.update({(MODEL_KEY, method): value for method, value in zip(VARIANTS, probabilities(logits, fit), strict=True)})
+    logp.update({(model_key, method): value for method, value in zip(VARIANTS, probabilities(logits, fit), strict=True)})
     # Use the original train-only frequency baseline for both comparison methods.
     counts = np.asarray(json.loads((history / "selection.json").read_bytes())["training_prior"]["counts"])
     freq = counts / counts.sum(axis=-1, keepdims=True)
@@ -129,21 +130,21 @@ def run(history, ledger, output):
             [row[k] for k in METRICS], [previous[k] for k in METRICS], rtol=1e-12, atol=1e-13
         )):
             raise ValueError("Scoring the stored historical predictions no longer reproduces v1")
-    pairs = {baseline: list(paired_rows(test_p, y[test], w[test], states, months, rows, models=(baseline, MODEL_KEY),
+    pairs = {baseline: list(paired_rows(test_p, y[test], w[test], states, months, rows, models=(baseline, model_key),
                                        baseline_method="prior" if baseline == PRIOR[0] else None))
              for baseline in ("m0", "m1", PRIOR[0])}
     output.mkdir(parents=True, exist_ok=True)
-    save_predictions(output / f"predictions_{MODEL_KEY}.parquet", samples, logits, logp, records, MODEL_KEY)
-    save_pairs(output / "paired_samples.parquet", selected, y[test], test_p, models=("m1", MODEL_KEY))
+    save_predictions(output / f"predictions_{model_key}.parquet", samples, logits, logp, records, model_key)
+    save_pairs(output / "paired_samples.parquet", selected, y[test], test_p, models=("m1", model_key))
     write_json(output / "model.json", model)
-    write_json(output / "temperatures.json", {"method": "weighted_calibration_nll", "models": {MODEL_KEY: fit}})
+    write_json(output / "temperatures.json", {"method": "weighted_calibration_nll", "models": {model_key: fit}})
     write_json(output / "metrics.json", {"inputs": files, "test": rows})
-    write_json(output / "paired.json", {"models": pairs, "candidate": MODEL_KEY, "bootstrap_draws": 2000})
+    write_json(output / "paired.json", {"models": pairs, "candidate": model_key, "bootstrap_draws": 2000})
     save_csv(output / "metrics.csv", rows, ("group_type", "group", "horizon", "model", "method",
                                            "originals", "targets", "weight_sum", *METRICS, "macro_class_ece"))
     save_csv(output / "throughput_batches.csv", batches, ("id", "stage", "job", "restart", "node", "originals", "tokens",
                                                          "forward_seconds", "seconds"))
-    write_report(output / "report.md", rows, pairs, fit, model)
+    write_report(output / "report.md", rows, pairs, fit, model, model_key=model_key, update=update)
     print(f"Complete paired A-share evaluation saved at {output}", flush=True)
 
 

@@ -19,13 +19,14 @@ import pyarrow.parquet as pq
 import torch
 import transformers
 
+from kurumi import m2_step2500, m2_step4800
 from kurumi.cn_efficiency_data_v2 import CLASSES, file_sha
 from kurumi.cn_efficiency_init import validate_frozen_m1, verify_original_model
 from kurumi.cn_efficiency_train import View, native_source_hashes
 from kurumi.karpo_numeric import TASK_IDS, KarpoNumericEncoder
 from kurumi.m1_model import frozen_identity, load_frozen, write_json
-from kurumi.m2_step2500 import MODEL_KEY, verify_received
 
+INTERIM_MODELS = {model.MODEL_KEY: model.verify_received for model in (m2_step2500, m2_step4800)}
 PROFILES = (("native", 4096), ("native", 8192), ("native", 16384), ("native", 24576),
             ("triton", 4096), ("triton", 8192), ("triton", 16384))
 STAGES = ("calibration", "test_priority", "test_remaining")
@@ -120,8 +121,8 @@ def load_identity(root, model, lock, view, interim_receipt=None):
                 or actual["weights_sha256"] != lock["m1_weights_sha256"]):
             raise ValueError("Expected the frozen M1 epoch 1 LoRA and Readout")
         identity["frozen"] = actual
-    elif model == MODEL_KEY:
-        manifest, interim = verify_received(interim_receipt)
+    elif model in INTERIM_MODELS:
+        manifest, interim = INTERIM_MODELS[model](interim_receipt)
         frozen = frozen_identity(manifest)
         original = frozen["identity"]
         if (original["base_provenance"] != identity["provenance_sha256"]
@@ -129,7 +130,7 @@ def load_identity(root, model, lock, view, interim_receipt=None):
                 or original["original_readout"] != identity["readout_sha256"]
                 or original["tokenizer_revision"] != encoder.tokenizer_revision
                 or original["native_source_files_sha256"] != view.manifest["native_source_files_sha256"]):
-            raise ValueError("M2 step 2500 expects a different original base or native encoder")
+            raise ValueError(f"{model} expects a different original base or native encoder")
         identity["interim"] = interim
     return base, frozen, identity
 
@@ -286,7 +287,7 @@ def infer(args, directory, view, stages, lock, files):
             decider = Decider(ckpt, max_length=view.manifest["max_length"])
             log("loaded", model=args.model, seconds=time.perf_counter()-start, **precision, **task)
             probe = {}
-            if args.model == MODEL_KEY:
+            if args.model in INTERIM_MODELS:
                 from run_benchmarks import verify_m2_probe
 
                 probe = {"probe": verify_m2_probe(decider, frozen, model["interim"]["probe_sha256"])}
@@ -334,12 +335,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("root", "inputs", "output", "lock", "stop"):
         parser.add_argument(f"--{name}", type=Path, required=True)
-    parser.add_argument("--model", choices=("m0", "m1", MODEL_KEY), required=True)
+    parser.add_argument("--model", choices=("m0", "m1", *INTERIM_MODELS), required=True)
     parser.add_argument("--priority-only", action="store_true")
     parser.add_argument("--interim-receipt", type=Path)
     args = parser.parse_args()
-    if (args.model == MODEL_KEY) != (args.interim_receipt is not None):
-        parser.error("--interim-receipt identifies the exact step 2500 model")
+    if (args.model in INTERIM_MODELS) != (args.interim_receipt is not None):
+        parser.error("--interim-receipt identifies the exact M2 model selected by --model")
     directory = args.output / args.model
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / "worker.lock").open("a") as worker:

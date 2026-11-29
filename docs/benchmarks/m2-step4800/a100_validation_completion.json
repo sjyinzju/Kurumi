@@ -1,0 +1,13 @@
+{
+  "state": "COMPLETE",
+  "train_run_id": "m2-a1004-20261128T073527Z",
+  "update": 4800,
+  "validation_originals": 3000,
+  "predictions_lines": 3000,
+  "weighted_validation_j": 2.247763106306393,
+  "confirmed_at": "2026-11-29T14:59:52+08:00",
+  "source": "A100 training owner verified the formal log and both sealed outputs",
+  "validation_metrics": "validation/update-004800/validation.json",
+  "validation_predictions": "validation/update-004800/predictions.jsonl",
+  "training_continuation": "entered"
+}

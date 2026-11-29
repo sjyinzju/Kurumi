@@ -24,7 +24,7 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
-def external(history, history_hashes, output):
+def external(history, history_hashes, output, *, model_key=MODEL_KEY, model_label="M2-step2500"):
     locked = read(history_hashes)
     metrics, direction_counts, pi_policy = [], [], {}
     for key, (benchmark, count) in DATASETS.items():
@@ -37,7 +37,7 @@ def external(history, history_hashes, output):
         compared = ("final_usd", "return_pct", "max_drawdown_pct", "switches", "steps_in_cash") if (
             key == "pi_round2_full"
         ) else ("accuracy", "mcc", "nll", "brier")
-        roles = {"m2_step2500": m2}
+        roles = {model_key: m2}
         for model in ("m0", "m1"):
             old = history / model / key / "metrics.json"
             if file_sha(old) != locked[f"karpo-{model}"]["datasets"][key]:
@@ -71,22 +71,22 @@ def external(history, history_hashes, output):
             metrics.append({"benchmark_id": key, "benchmark": benchmark, "originals": count, "metric": metric,
                             **values, "m2_minus_m1": m2[metric] - roles["m1"][metric]})
     completed = [key for key in DATASETS if any(row["benchmark_id"] == key for row in metrics)]
-    write_json(output / "comparison.json", {"scope": "m2-step2500", "completed_benchmarks": completed,
+    write_json(output / "comparison.json", {"scope": model_label.lower(), "completed_benchmarks": completed,
                                            "metrics": metrics, "predicted_up_counts": direction_counts,
                                            "pi_policy": pi_policy})
     save_csv(output / "comparison.csv", metrics, ("benchmark_id", "benchmark", "originals",
-                                                  "metric", "m0", "m1", MODEL_KEY, "m2_minus_m1"))
+                                                  "metric", "m0", "m1", model_key, "m2_minus_m1"))
     lines = [
-        "# M2-step2500 · 外部评测", "",
+        f"# {model_label} · 外部评测", "",
         f"已完整评分 {len(completed)} / 4 项。在各数据达到完整覆盖后立即写入指标。"
         "M0 与 M1 的数字来自原发布结果。三模型使用相同的样本、原生决策接口和评价口径。", "",
-        "| Benchmark | 样本 | 指标 | M0 | M1 | M2-step2500 | Δ M2−M1 |",
+        f"| Benchmark | 样本 | 指标 | M0 | M1 | {model_label} | Δ M2−M1 |",
         "| --- | ---: | --- | ---: | ---: | ---: | ---: |",
     ]
     for row in metrics:
         lines.append(
             f"| {row['benchmark']} | {row['originals']} | {row['metric']} | {row['m0']:.5f} | {row['m1']:.5f} | "
-            f"{row[MODEL_KEY]:.5f} | {row['m2_minus_m1']:+.5f} |"
+            f"{row[model_key]:.5f} | {row['m2_minus_m1']:+.5f} |"
         )
     if direction_counts:
         lines += ["", "| Benchmark | 实际上涨 | M0 预测上涨 | M1 预测上涨 | M2 预测上涨 |",
@@ -94,7 +94,7 @@ def external(history, history_hashes, output):
         for row in direction_counts:
             n = row["originals"]
             lines.append(f"| {row['benchmark']} | {row['actual_up']}/{n} | {row['m0']}/{n} | "
-                         f"{row['m1']}/{n} | {row[MODEL_KEY]}/{n} |")
+                         f"{row['m1']}/{n} | {row[model_key]}/{n} |")
     if pi_policy:
         lines.extend(["", f"M2 在 {pi_policy['cash']} / {pi_policy['scenarios']} 个 PI 情境为空仓，"
                       f"选择概率最高 {pi_policy['max_choice_probability']:.5f}，"

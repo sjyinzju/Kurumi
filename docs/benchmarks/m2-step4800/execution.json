@@ -1,0 +1,38 @@
+{
+  "artifact_kind": "kurumi-m2-interim-eval-receipt",
+  "train_run_id": "m2-a1004-20261128T073527Z",
+  "update": 4800,
+  "checkpoint": "update-004800",
+  "received_verified": true,
+  "release_authorized": false,
+  "model_manifest_sha256": "d373fb6e811eeb6b33df96b28c939cbad3b3a0b988064b7b33f2c0a95d3760d4",
+  "trained_originals": 38400,
+  "weights_sha256": {
+    "lora": "8a8bb2fea70a418195f63c9f3617a36f62ababd0444c46ecf53a44c12c875c73",
+    "readout": "78ee3f1ac543a4b680735e42b0de6bef821247c810b6ea73e08b8fc85a1dd5d7"
+  },
+  "probe_sha256": {
+    "probe.json": "208d534fa6412b7bd7a99c1c5ca7d039cca2e19b01a72c3129d1ce6810b98165",
+    "probe.plan.zlib": "9950dd73a3df0ebedbf9e8e3a1d4539da5a759e19ed3e74886e2373b0c6c1306"
+  },
+  "receipt_sha256": "c02b6b223d47d6528a8e2be60c3c488410b843253431bdc5f9a91d7910ca4a5e",
+  "training_code_commit": "3ccdbf78a7599b3aaa94a89676479518ff10d193",
+  "checkpoint_meta_sha256": "0a907d5089aaff3a2bf9e862515ec5a9a77b15a939a5520e6796cfcb804d2e15",
+  "hf_repo_id": "sjyinzju/Kurumi-Research",
+  "hf_commit": "c65c4324891fc81513de6434d1531786dc8e5640",
+  "state": "ACTIVATED",
+  "code": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-step4800-20261129/code-8013f7ba2fa2",
+  "deployed_code_sha256": "8013f7ba2fa2165a0d1e7f5dbf4a3200e9cb3df93ec071e0f6a8411c4c20e238",
+  "slurm_job_id": "4460",
+  "a100_validation_completion_evidence_sha256": "253667488967c05c8a85e425d365c6df56c0f77aa7f87f0bdb0eb99a43b18fd6",
+  "nodes": "pgx[02-03]",
+  "activated_at_utc": "2026-11-29T07:00:37.665102+00:00",
+  "deployment": {
+    "job_id": "4460",
+    "worker_handoff_sha256": "7202fb4826b2f350acdbdb03dee1194287730cc24d549d577103aac3c4d44fc4",
+    "deployed_code": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-step4800-20261129/code-8013f7ba2fa2",
+    "deployed_code_sha256": "8013f7ba2fa2165a0d1e7f5dbf4a3200e9cb3df93ec071e0f6a8411c4c20e238",
+    "dispatch_sha256": "12d81a2e5c0533efd95526a549f6ef24b3560164dfb34c03beef4bdad6328836",
+    "input_directory": "/home/shijunyu/kurumi-research/runs/benchmarks/ashare-return-v1/m0-m1-20261129/payload-d6a456d895f1/inputs"
+  }
+}

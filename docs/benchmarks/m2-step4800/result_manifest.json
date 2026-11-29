@@ -1,0 +1,20 @@
+{
+  "schema": "kurumi-m2-step4800-results-v1",
+  "model_manifest_sha256": "d373fb6e811eeb6b33df96b28c939cbad3b3a0b988064b7b33f2c0a95d3760d4",
+  "release_authorized": false,
+  "coverage": {
+    "calibration_originals": 0,
+    "priority_test_originals": 0,
+    "full_test_originals": 0,
+    "external_benchmarks": [],
+    "external_manifest_complete": false
+  },
+  "files_sha256": {
+    "a100_validation_completion.json": "253667488967c05c8a85e425d365c6df56c0f77aa7f87f0bdb0eb99a43b18fd6",
+    "execution.json": "0ba218bfeab75651966004c04d08d295e592982ceee1049aa43375530dc70e53",
+    "model_manifest.json": "d373fb6e811eeb6b33df96b28c939cbad3b3a0b988064b7b33f2c0a95d3760d4",
+    "report.md": "ee0da537e1816c65561a80dc0352cf6e3c939d5fdf7b63cba317ff37f40f7c47"
+  },
+  "ashare_reference_commit": "da7cd04c090768bd08dafab0a11070711402721d",
+  "step2500_archive_commit": "ed8f96296348e1b5a874b30a8fcb054f9e68710c"
+}

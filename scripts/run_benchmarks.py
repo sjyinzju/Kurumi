@@ -20,6 +20,7 @@ import time
 import tomllib
 from collections import Counter
 from datetime import datetime, timezone
+from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
@@ -33,6 +34,7 @@ PROTOCOL = ROOT / "configs/benchmarks/v1.toml"
 PI = adapters.PI_BENCHMARK_ID
 PI_TRACK = "rounds/round2/full"
 SCRIPT = Path(__file__).resolve()
+INTERIM_RUN_UPDATES = {"m2-step2500-20261129": 2500, "m2-step4800-20261129": 4800}
 
 
 def now():
@@ -814,11 +816,11 @@ def execute(args, runtime, protocol, lock_path, lock):
                 from kurumi import cn_efficiency_m2, cn_efficiency_train
 
                 if interim:
-                    from kurumi.m2_step2500 import verify_received
-
-                    sealed_manifest, received = verify_received(args.interim_receipt)
+                    update = INTERIM_RUN_UPDATES[args.run_id]
+                    verifier = import_module(f"kurumi.m2_step{update}")
+                    sealed_manifest, received = verifier.verify_received(args.interim_receipt)
                     if sealed_manifest != Path(frozen["manifest"]):
-                        raise ValueError("Runtime must load the exact received step 2500 snapshot")
+                        raise ValueError(f"Runtime must load the exact received step {update} snapshot")
                 else:
                     received = read_json(args.gb10_receipt)
                     if (frozen.get("artifact_kind") != "kurumi-cn-m2"
@@ -889,7 +891,8 @@ def execute(args, runtime, protocol, lock_path, lock):
             elif frozen_stage == "m2":
                 shutil.copyfile(cn_efficiency_m2.__file__, snapshots / "cn_efficiency_m2.py")
                 if interim:
-                    shutil.copyfile(args.interim_receipt, snapshots / "gb10_step2500_received.json")
+                    update = INTERIM_RUN_UPDATES[args.run_id]
+                    shutil.copyfile(args.interim_receipt, snapshots / f"gb10_step{update}_received.json")
                 else:
                     shutil.copyfile(args.gb10_receipt, snapshots / "gb10_received.json")
             for key, prepared in datasets.items():
@@ -958,13 +961,13 @@ def main():
     parser.add_argument("--run-id", help="Unique run ID. Use the same ID to resume.")
     parser.add_argument("--gb10-receipt", type=Path, help="Verified M2 receipt from the GB10 artifact receiver.")
     parser.add_argument("--handoff-receipt", type=Path, help="Publish M2 load and first formal prediction attestation.")
-    parser.add_argument("--interim-receipt", type=Path, help="Verified interim step 2500 snapshot receipt.")
+    parser.add_argument("--interim-receipt", type=Path, help="Verified receipt for the selected interim M2 snapshot.")
     parser.add_argument("--stop-file", type=Path, help="Pause interim inference between durable predictions.")
     args = parser.parse_args()
     runtime = tomllib.loads(args.runtime.read_text(encoding="utf-8"))
     if args.interim_receipt is not None and (
         "m2" not in runtime or "m1" in runtime or args.gb10_receipt or args.handoff_receipt
-        or args.run_id != "m2-step2500-20261129" or args.stage not in ("check", "run", "score")
+        or args.run_id not in INTERIM_RUN_UPDATES or args.stage not in ("check", "run", "score")
     ):
         parser.error("Interim evaluation uses the dedicated run ID and cannot produce training handoff receipts")
     if args.stop_file is not None and args.interim_receipt is None:
