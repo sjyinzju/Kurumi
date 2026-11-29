@@ -1,0 +1,200 @@
+{
+  "identity": {
+    "schema": "kurumi-ashare-return-v1",
+    "model_key": "m2_step4800",
+    "model": {
+      "repo_id": "MachinePulseAI/karpo-decision-31B",
+      "revision": "b8e6fd7463cea8662c556d6257955d7ef9c10d19",
+      "provenance_sha256": "a5fd5df3146f085b516fe9088e2231a00e1c19434e4148d459360399f4a0aed7",
+      "readout_sha256": "ccb630d849aed395b9a61cf72cd375cf6f91ccd133998df691cc7185aa82b90a",
+      "native_revision": "6600011eb5cf46232d056ec0717dc726146d29de",
+      "tokenizer_sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+      "tokenizer_revision": "b36640b5450552ac96f908c71664932e4fa79485a9a5422436a779230eeb1bff",
+      "interim": {
+        "artifact_kind": "kurumi-m2-interim-eval-receipt",
+        "train_run_id": "m2-a1004-20261128T073527Z",
+        "update": 4800,
+        "checkpoint": "update-004800",
+        "received_verified": true,
+        "release_authorized": false,
+        "model_manifest_sha256": "d373fb6e811eeb6b33df96b28c939cbad3b3a0b988064b7b33f2c0a95d3760d4",
+        "trained_originals": 38400,
+        "weights_sha256": {
+          "lora": "8a8bb2fea70a418195f63c9f3617a36f62ababd0444c46ecf53a44c12c875c73",
+          "readout": "78ee3f1ac543a4b680735e42b0de6bef821247c810b6ea73e08b8fc85a1dd5d7"
+        },
+        "probe_sha256": {
+          "probe.json": "208d534fa6412b7bd7a99c1c5ca7d039cca2e19b01a72c3129d1ce6810b98165",
+          "probe.plan.zlib": "9950dd73a3df0ebedbf9e8e3a1d4539da5a759e19ed3e74886e2373b0c6c1306"
+        },
+        "receipt_sha256": "c02b6b223d47d6528a8e2be60c3c488410b843253431bdc5f9a91d7910ca4a5e",
+        "training_code_commit": "3ccdbf78a7599b3aaa94a89676479518ff10d193",
+        "checkpoint_meta_sha256": "0a907d5089aaff3a2bf9e862515ec5a9a77b15a939a5520e6796cfcb804d2e15",
+        "hf_repo_id": "sjyinzju/Kurumi-Research",
+        "hf_commit": "c65c4324891fc81513de6434d1531786dc8e5640"
+      }
+    },
+    "inputs": {
+      "selection.json": "2fca991ee982ebdb252d59d72dca181a0c6b0bb9fd14403cd9e6604f9edc2e52",
+      "samples.parquet": "ec1e3a5ae5ac9aa107d2ca4e8add3b8d5a094dd987cbca756e15a32155294131",
+      "native.sqlite": "55536a24455bb79ad72827de45ee873ebc55773b5007bfdad4e4b2b7999f135b"
+    },
+    "runner_sha256": "d3ca6099bf723a3475ec4fc7afe1b4d08f3b57fdea1a68fde0f4def4ab2e27a0",
+    "runtime": {
+      "name": "NVIDIA GB10",
+      "capability": [
+        12,
+        1
+      ],
+      "cuda": "13.0",
+      "memory_bytes": 130594160640,
+      "torch": "2.14.1+cu130",
+      "transformers": "5.17.0"
+    }
+  },
+  "sample_ids": [
+    "CN|CN-301122.SZ|2024-10-22",
+    "CN|CN-000338.SZ|2024-09-25",
+    "CN|CN-301046.SZ|2024-09-19",
+    "CN|CN-000507.SZ|2024-09-18",
+    "CN|CN-000901.SZ|2024-08-01",
+    "CN|CN-300287.SZ|2024-08-28",
+    "CN|CN-000576.SZ|2024-12-12",
+    "CN|CN-600959.SH|2024-08-28",
+    "CN|CN-300276.SZ|2024-10-17",
+    "CN|CN-301171.SZ|2024-10-29",
+    "CN|CN-002083.SZ|2024-07-15",
+    "CN|CN-300340.SZ|2024-07-31"
+  ],
+  "reference": {
+    "attention": "native",
+    "pack_tokens": 4096
+  },
+  "candidates": [
+    {
+      "attention": "native",
+      "pack_tokens": 4096,
+      "originals": 12,
+      "pack_count": 12,
+      "tokens": 35590,
+      "seconds": 39.28836136404425,
+      "originals_per_second": 0.3054339652603101,
+      "tokens_per_second": 905.866235301203,
+      "max_logit_delta": 0.0,
+      "mean_logit_delta": 0.0,
+      "max_probability_delta": 0.0,
+      "peak_reserved_bytes": 66051899392,
+      "accepted": true
+    },
+    {
+      "attention": "native",
+      "pack_tokens": 8192,
+      "originals": 12,
+      "pack_count": 6,
+      "tokens": 35590,
+      "seconds": 38.588224679231644,
+      "originals_per_second": 0.31097569529956776,
+      "tokens_per_second": 922.302082975968,
+      "max_logit_delta": 0.09461402893066406,
+      "mean_logit_delta": 0.013673048466444016,
+      "max_probability_delta": 0.008602038025856018,
+      "peak_reserved_bytes": 66959966208,
+      "accepted": false
+    },
+    {
+      "attention": "native",
+      "pack_tokens": 16384,
+      "originals": 12,
+      "pack_count": 3,
+      "tokens": 35590,
+      "seconds": 37.11667588027194,
+      "originals_per_second": 0.32330481422174384,
+      "tokens_per_second": 958.8681948459886,
+      "max_logit_delta": 0.12436676025390625,
+      "mean_logit_delta": 0.015200910158455372,
+      "max_probability_delta": 0.008292943239212036,
+      "peak_reserved_bytes": 72502738944,
+      "accepted": false
+    },
+    {
+      "attention": "native",
+      "pack_tokens": 24576,
+      "originals": 12,
+      "pack_count": 2,
+      "tokens": 35590,
+      "seconds": 37.11639185110107,
+      "originals_per_second": 0.3233072882768376,
+      "tokens_per_second": 958.8755324810542,
+      "max_logit_delta": 0.12339401245117188,
+      "mean_logit_delta": 0.014330001547932625,
+      "max_probability_delta": 0.008268922567367554,
+      "peak_reserved_bytes": 72957820928,
+      "accepted": false
+    },
+    {
+      "attention": "triton",
+      "pack_tokens": 4096,
+      "originals": 12,
+      "pack_count": 12,
+      "tokens": 35590,
+      "seconds": 37.841433751862496,
+      "originals_per_second": 0.3171127203764942,
+      "tokens_per_second": 940.5034765166189,
+      "max_logit_delta": 0.12356948852539062,
+      "mean_logit_delta": 0.015131919644773006,
+      "max_probability_delta": 0.007174037396907806,
+      "peak_reserved_bytes": 65083015168,
+      "accepted": false
+    },
+    {
+      "attention": "triton",
+      "pack_tokens": 8192,
+      "originals": 12,
+      "pack_count": 6,
+      "tokens": 35590,
+      "seconds": 37.14971342869103,
+      "originals_per_second": 0.323017296567685,
+      "tokens_per_second": 958.015465403659,
+      "max_logit_delta": 0.09464836120605469,
+      "mean_logit_delta": 0.01369393803179264,
+      "max_probability_delta": 0.0090322345495224,
+      "peak_reserved_bytes": 66959966208,
+      "accepted": false
+    },
+    {
+      "attention": "triton",
+      "pack_tokens": 16384,
+      "originals": 12,
+      "pack_count": 3,
+      "tokens": 35590,
+      "seconds": 36.32457044580951,
+      "originals_per_second": 0.330354904482686,
+      "tokens_per_second": 979.7775875448995,
+      "max_logit_delta": 0.08249473571777344,
+      "mean_logit_delta": 0.013626234605908394,
+      "max_probability_delta": 0.007334023714065552,
+      "peak_reserved_bytes": 72502738944,
+      "accepted": false
+    }
+  ],
+  "chosen": {
+    "attention": "native",
+    "pack_tokens": 4096,
+    "originals": 12,
+    "pack_count": 12,
+    "tokens": 35590,
+    "seconds": 39.28836136404425,
+    "originals_per_second": 0.3054339652603101,
+    "tokens_per_second": 905.866235301203,
+    "max_logit_delta": 0.0,
+    "mean_logit_delta": 0.0,
+    "max_probability_delta": 0.0,
+    "peak_reserved_bytes": 66051899392,
+    "accepted": true
+  },
+  "validation": {
+    "max_logit_delta": 0.05,
+    "mean_logit_delta": 0.012,
+    "max_probability_delta": 0.01
+  }
+}

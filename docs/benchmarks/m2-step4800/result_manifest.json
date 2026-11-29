@@ -5,7 +5,7 @@
   "coverage": {
     "calibration_originals": 2000,
     "priority_test_originals": 1000,
-    "full_test_originals": 0,
+    "full_test_originals": 6000,
     "external_benchmarks": [
       "finben_bigdata",
       "finben_acl",
@@ -17,8 +17,22 @@
   "files_sha256": {
     "a100_validation_completion.json": "253667488967c05c8a85e425d365c6df56c0f77aa7f87f0bdb0eb99a43b18fd6",
     "ashare/calibration_temperatures.json": "ee383fbb9c883d7c75ea4f64ccff56cc388c8988e168869a241c0d3c613ecf92",
+    "ashare/complete.json": "780c48efab820e5b14f7b9ea0e25a4480980ad500970d607c6971537126649e8",
+    "ashare/metrics.csv": "a499f1f09d6470d2e105c74e291fd88f51a10c35503d75202f651816e0ca511b",
+    "ashare/metrics.json": "f7a782eaba476a8af240afda35f2a4557d059c68a4012b47c3d8822a4ff10d17",
+    "ashare/model.json": "16ef90a03380dad3297c4f6bf35a761823f72cce576c04ab031633330c8e6e2a",
+    "ashare/model_identity.json": "9bb2571ae24aab3ba115f31244f485213bd03383ee7b7ebed18d098239ca1271",
+    "ashare/paired.json": "b93d40955ec04a6f3f2e546cdf11cf263ab19c362e983c17b52d74769c70f70a",
+    "ashare/paired_samples.parquet": "3d752429a36f733b242f7fce1ad9e93fc34b071bdf8c1137b15f46f6a62bf22c",
+    "ashare/predictions.sqlite.gz": "f3f3d2a2e1bbcfe185718dbbff97c74ef4dd7bc6f58154240594952dd945981a",
+    "ashare/predictions_m2_step4800.parquet": "afd11cc8cb11cd0aca599ea53a010ec606d4d000bcbac901538f72ad39f95ae8",
     "ashare/priority.json": "43557bd7f319d275a44784845060f4121d6d3b224f2a1d144ae847885014fab4",
     "ashare/priority_predictions.jsonl.gz": "ef8307f8e51629668ad864d60a520ab4e33b8a47bf7ffe60d28767de901b04a0",
+    "ashare/profile.json": "686488d748492195306860f87d68cf06d51f238649b01c0b65c29998ff2d5dc3",
+    "ashare/report.md": "b32512fd4874f64be5126d0dd667709d62d154e93f36925143f30bd6bdca490c",
+    "ashare/supplemental_merge.json": "ab41b6d7e6b57a25e2c9c6ee91bd67a6208bb524ee3cf9b61b939b3dc8662519",
+    "ashare/temperatures.json": "2379292e240e6664909403ac124efbe8480c553a58fde8b91071f5c795b960be",
+    "ashare/throughput_batches.csv": "b16d01d880238808eb37bd6eded4156285d79243be2e91ece87eaadb8a774998",
     "execution.json": "aa01b728b07eb50d3a56bce2e1a59b95374bfc5b7d58f3a8882202591895e611",
     "external/alphafin_test/metrics.json": "c9a23f1934bfcfa734b05c76c00f94e0300fb73cc158c0ac565ac0fcf0411a31",
     "external/alphafin_test/predictions.parquet": "70ab9fe0279a210a0982a56f4cd9d43864fe18c77d5f0ed610787aa3c6f5ef24",
@@ -39,7 +53,7 @@
     "external/report.md": "171c0cd5fc45faf20dcfe72d4063910269ac512208fa909ad4130718f85bf663",
     "external/run_manifest.json": "3adf847a702774e5f70012ff89af9c36346a105cd6e00db131553eebada21fdb",
     "model_manifest.json": "d373fb6e811eeb6b33df96b28c939cbad3b3a0b988064b7b33f2c0a95d3760d4",
-    "report.md": "3aa55b64bc4dd81a80bf056f4655de52b75f7616d57aa11ed7f75e05e770259e"
+    "report.md": "8558ba6f94895e7aec13e41619ae083de40ca2983791d036301663a4a723b0a1"
   },
   "ashare_reference_commit": "da7cd04c090768bd08dafab0a11070711402721d",
   "step2500_archive_commit": "ed8f96296348e1b5a874b30a8fcb054f9e68710c"

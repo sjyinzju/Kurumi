@@ -1,0 +1,13 @@
+{
+  "job_id": "4460",
+  "node": "pgx03",
+  "primary_prefix_end": 2816,
+  "added_originals": 2184,
+  "added_batches": 2184,
+  "previous_primary_sha256": "825d1276bf4610e00a7f7a147550f330c82089114e9dc60c1d39891a73fcccff",
+  "suffix_sha256": "a7d03209b033949a91b2af9a63a222a5e84566432dbaab285484f301ce924e77",
+  "merged_primary_sha256": "77d6d9f3b9ff8e18d266bab675e309aeea2102d09ec4a0db0cec99ea20547309",
+  "packing_profile_sha256": "686488d748492195306860f87d68cf06d51f238649b01c0b65c29998ff2d5dc3",
+  "model_manifest_sha256": "d373fb6e811eeb6b33df96b28c939cbad3b3a0b988064b7b33f2c0a95d3760d4",
+  "suffix_ids_sha256": "dfc39ad2a701ddf35a052a9c5fc75d842c812b4818777792ace8d8c370cf0338"
+}

@@ -1,0 +1,28 @@
+{
+  "method": "weighted_calibration_nll",
+  "models": {
+    "m2_step4800": {
+      "1": {
+        "temperature": 0.8917218210243063,
+        "valid_calibration_targets": 1999,
+        "nll_raw": 1.7006051928716355,
+        "nll_calibrated": 1.6986674394951409,
+        "at_bound": false
+      },
+      "5": {
+        "temperature": 1.0185222228173754,
+        "valid_calibration_targets": 1930,
+        "nll_raw": 1.6555199543943622,
+        "nll_calibrated": 1.6554642193874534,
+        "at_bound": false
+      },
+      "20": {
+        "temperature": 1.3815747565815393,
+        "valid_calibration_targets": 1722,
+        "nll_raw": 1.730902978607149,
+        "nll_calibrated": 1.7128801853740996,
+        "at_bound": false
+      }
+    }
+  }
+}

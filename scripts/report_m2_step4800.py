@@ -58,8 +58,16 @@ def ashare_report(output, lines):
         lo, hi = row["j_month_bootstrap_95"]
         lines.extend([f"相对历史频率的 ΔJ 按月配对 95% 区间为 [{lo:+.5f}, {hi:+.5f}]。"
                       " [分期限和分行情指标、吞吐及样本配对](ashare/report.md)", ""])
+        merge = output / "ashare/supplemental_merge.json"
+        if merge.is_file():
+            side = read(merge)
+            lines.extend([f"第二张 GB10 补跑 {side['added_originals']:,} 条预先切分的测试样本。"
+                          "吞吐按各卡的有效 token 与批次耗时累计计算。 [原生批次合并回执](ashare/supplemental_merge.json)", ""])
     if priority.is_file():
-        lines.extend(["[冻结的 1,000 条优先测试结果](ashare/priority.json)", ""])
+        link = "[冻结的 1,000 条优先测试结果](ashare/priority.json)"
+        if (output / "ashare/priority_predictions.jsonl.gz").is_file():
+            link += " · [三模型同样本逐条预测](ashare/priority_predictions.jsonl.gz)"
+        lines.extend([link, ""])
 
 
 def external_report(output, lines):
