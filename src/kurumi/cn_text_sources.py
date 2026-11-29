@@ -608,6 +608,13 @@ def other_paper_scope(capture, day, sections, source):
         return saved
     front = capture.fetch(source, base + entry)
     receipts = [front]
+    # Older China Securities Journal editions expose the same dated inventory under node_17.
+    if source == CS_SOURCE and day.year <= 2018 and (front["query_status"] != "ok"
+            or b"nbs.D110000zgzqb_" not in capture.read(front)):
+        legacy = capture.fetch(source, base + "node_17.htm")
+        receipts.append(legacy)
+        if legacy["query_status"] == "ok":
+            front = legacy
     records = {}
     complete = False
     reason = front.get("failure_reason")

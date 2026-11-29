@@ -190,6 +190,10 @@ def collected_rows(scopes, capture, project, external, news_start):
             row["_body_receipt"] = original
             if original and original["query_status"] == "ok":
                 row.update({k: original.get(k) for k in ("raw_ref", "raw_hash", "retrieved_at")})
+            if row["provider"] == "SZSE-disclosure" and (stamp := row.get("published_raw")) and (
+                    stamp[10:] == "T00:00:00+08:00"):
+                row.update(provider_time=row.get("provider_time") or stamp, published_raw=stamp[:10],
+                           time_evidence="SZSE dated original; midnight archive field has date precision")
             if previous.get("raw_hash") and not row.get("raw_hash"):
                 rows[key] = previous | {k: row[k] for k in ("directory_member", "in_round_capture")}
             elif previous.get("raw_hash") and row["raw_hash"] != previous["raw_hash"]:

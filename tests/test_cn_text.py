@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 from kurumi.cn_text_corpus import Deduplicator, IdentityHistory, choose_spans, html_body, publication
 from kurumi.cn_text_facts import company_facts, fact_key, fragments, periodic_table, pick_facts, substantive, table_text
-from kurumi.cn_text_index import Selector, model_evidence
-from kurumi.cn_text_sources import sha
+from kurumi.cn_text_index import Selector, collected_rows, model_evidence
+from kurumi.cn_text_sources import Capture, sha
 from kurumi.encoding_cache import EncodingCache
 from kurumi.text_input import text_condition
 
@@ -44,6 +44,22 @@ def test_date_only_and_exact_schedules_do_not_use_next_body_early():
                                  ((date(2025, 2, 17), cutoff + timedelta(days=3)), "1")):
         refs = tuple(selector.calendar[day_cutoff][("issuer", "CN-302132.SZ")])
         assert selector.select("announcement", refs, ())[0] == (previous,)
+
+
+def test_shenzhen_midnight_records_need_next_day_availability(tmp_path):
+    capture = Capture(tmp_path)
+    path = capture.scope("SZSE-disclosure", "sample")
+    stamps = ("2026-04-01T00:00:00+08:00", "2026-04-01T18:14:42+08:00")
+    records = [dict(kind="announcement", provider="SZSE-disclosure", source_doc_id=str(i),
+                    source_url=f"https://disc.static.szse.cn/finalpage/{i}.pdf", title="经营公告",
+                    published_raw=stamp) for i, stamp in enumerate(stamps)]
+    rows = collected_rows([(path, {"kind": "announcement", "records": records}, "test")],
+                          capture, None, None, date(2015, 1, 1))
+    midnight, timed = sorted(rows, key=lambda row: row["source_doc_id"])
+    assert midnight["provider_time"] == stamps[0]
+    assert midnight["published_raw"] == "2026-04-01"
+    assert publication(midnight["published_raw"])[2] > publication(timed["published_raw"])[2]
+    assert timed["published_raw"] == stamps[1]
 
 
 def test_duplicate_guard_keeps_amount_and_event_stage_changes():

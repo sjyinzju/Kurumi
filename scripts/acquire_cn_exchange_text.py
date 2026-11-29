@@ -67,6 +67,7 @@ def record(exchange, item, receipt, start, end):
     return dict(kind="announcement", provider=exchange + "-disclosure", publisher=issuer,
                 symbol=symbols[0], exchange=exchange, source_doc_id=str(identifier), source_url=target,
                 title=html.unescape(re.sub(r"<[^>]+>", "", title)), published_raw=earliest,
+                provider_time=stamp,
                 time_evidence="dated original release in exchange disclosure directory",
                 index_ref=receipt["raw_ref"], index_hash=receipt["raw_hash"], retrieved_at=receipt["retrieved_at"])
 
