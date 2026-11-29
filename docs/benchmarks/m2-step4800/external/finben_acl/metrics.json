@@ -1,0 +1,31 @@
+{
+  "benchmark_id": "finben_acl",
+  "protocol_id": "kurumi-external-bench-v1",
+  "expected": 3720,
+  "success": 3720,
+  "failed": 0,
+  "scoring": {
+    "names": [
+      "accuracy",
+      "mcc",
+      "brier",
+      "nll"
+    ],
+    "positive_class": "up",
+    "tie_break": "first_option_in_original_order",
+    "brier_definition": "mean((p_up-y_true)^2)",
+    "nll_definition": "mean(-ln(max(p_gold,nll_floor)))",
+    "nll_floor": 1e-12,
+    "mcc_zero_denominator": 0.0,
+    "probability_atol": 1e-05
+  },
+  "accuracy": 0.5346774193548387,
+  "mcc": 0.07969387274293394,
+  "tp": 760,
+  "tn": 1229,
+  "fp": 583,
+  "fn": 1148,
+  "brier": 0.2613560110782007,
+  "nll": 0.7209801021858515,
+  "inference_seconds": 4836.104125728365
+}

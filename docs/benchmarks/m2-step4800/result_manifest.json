@@ -7,21 +7,25 @@
     "priority_test_originals": 0,
     "full_test_originals": 0,
     "external_benchmarks": [
-      "finben_bigdata"
+      "finben_bigdata",
+      "finben_acl"
     ],
     "external_manifest_complete": false
   },
   "files_sha256": {
     "a100_validation_completion.json": "253667488967c05c8a85e425d365c6df56c0f77aa7f87f0bdb0eb99a43b18fd6",
     "execution.json": "0ba218bfeab75651966004c04d08d295e592982ceee1049aa43375530dc70e53",
-    "external/comparison.csv": "9be3b15ac2ca3b4cadffc8e626cf1aa70773e730b5b0624a83a247d3f8fa01e9",
-    "external/comparison.json": "5d24a44d4873ca7e952bd99265286715e27e4bb578e4f4edfad408eae0d7a554",
+    "external/comparison.csv": "64d0a16c82e75d9253fb6023139c0dda22ee6075339490f376423248e3a4fd01",
+    "external/comparison.json": "af787d475dd1e8d0c84329d359e1cd5b31e7b00f82c9e58fc127e8154857040e",
+    "external/finben_acl/metrics.json": "de38495d939205f139520887d2692cd7b64d40aa471248552eb9b3749da23db2",
+    "external/finben_acl/predictions.parquet": "a657df02d3373e87155ad42c6c37e1ce3782141731e3b7a8815d9170fa6c0e6c",
+    "external/finben_acl/responses.jsonl.gz": "8b708c2dabf145b494d46ce91c92f5ed4868f8f4884b55e752046341d9279158",
     "external/finben_bigdata/metrics.json": "c174b457026cb33c9424b4e15d56f97d88aaeb77a02bd165cef9c815484f9fed",
     "external/finben_bigdata/predictions.parquet": "1c2d4f273278bea698556551e44db71a8018563cc3be53686fa145365985c93f",
     "external/finben_bigdata/responses.jsonl.gz": "38d852f86f031c891b356981a7d1947313ba6eb8ca95c8ccc092c9352c589f4c",
-    "external/report.md": "98575f76459df786ab31bcd47d825cf8498d22511b765ef5fc60932e9faffd62",
+    "external/report.md": "d1e3d285716eaf6bd1d6ff9e2dde2edf6892e5af8df4716cb3e3d43765be7aee",
     "model_manifest.json": "d373fb6e811eeb6b33df96b28c939cbad3b3a0b988064b7b33f2c0a95d3760d4",
-    "report.md": "db329ab21adca9018a6b77af2b1b9b3932cf4f00204ba1b6ac9141c406b0c467"
+    "report.md": "7e284d1c5bfa0e9a0f948f03c9936bd9f57feb74fda6c484075ffee490cf28a4"
   },
   "ashare_reference_commit": "da7cd04c090768bd08dafab0a11070711402721d",
   "step2500_archive_commit": "ed8f96296348e1b5a874b30a8fcb054f9e68710c"

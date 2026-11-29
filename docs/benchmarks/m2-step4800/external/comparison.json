@@ -1,7 +1,8 @@
 {
   "scope": "m2-step4800",
   "completed_benchmarks": [
-    "finben_bigdata"
+    "finben_bigdata",
+    "finben_acl"
   ],
   "metrics": [
     {
@@ -43,6 +44,46 @@
       "m0": 0.24942767662483808,
       "m1": 0.2473227813816769,
       "m2_minus_m1": 0.05649181179119761
+    },
+    {
+      "benchmark_id": "finben_acl",
+      "benchmark": "ACL18",
+      "originals": 3720,
+      "metric": "accuracy",
+      "m2_step4800": 0.5346774193548387,
+      "m0": 0.48870967741935484,
+      "m1": 0.489247311827957,
+      "m2_minus_m1": 0.0454301075268817
+    },
+    {
+      "benchmark_id": "finben_acl",
+      "benchmark": "ACL18",
+      "originals": 3720,
+      "metric": "mcc",
+      "m2_step4800": 0.07969387274293394,
+      "m0": -0.025635810679473216,
+      "m1": -0.02795986449550597,
+      "m2_minus_m1": 0.1076537372384399
+    },
+    {
+      "benchmark_id": "finben_acl",
+      "benchmark": "ACL18",
+      "originals": 3720,
+      "metric": "nll",
+      "m2_step4800": 0.7209801021858515,
+      "m0": 0.7408338724176706,
+      "m1": 0.7229367503782045,
+      "m2_minus_m1": -0.001956648192352972
+    },
+    {
+      "benchmark_id": "finben_acl",
+      "benchmark": "ACL18",
+      "originals": 3720,
+      "metric": "brier",
+      "m2_step4800": 0.2613560110782007,
+      "m0": 0.27004913542298065,
+      "m1": 0.2636401232499639,
+      "m2_minus_m1": -0.002284112171763164
     }
   ],
   "predicted_up_counts": [
@@ -53,6 +94,14 @@
       "m2_step4800": 75,
       "m0": 1068,
       "m1": 1165
+    },
+    {
+      "benchmark": "ACL18",
+      "originals": 3720,
+      "actual_up": 1908,
+      "m2_step4800": 1343,
+      "m0": 2068,
+      "m1": 2274
     }
   ],
   "pi_policy": {}
