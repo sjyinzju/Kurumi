@@ -34,5 +34,19 @@
     "deployed_code_sha256": "8013f7ba2fa2165a0d1e7f5dbf4a3200e9cb3df93ec071e0f6a8411c4c20e238",
     "dispatch_sha256": "12d81a2e5c0533efd95526a549f6ef24b3560164dfb34c03beef4bdad6328836",
     "input_directory": "/home/shijunyu/kurumi-research/runs/benchmarks/ashare-return-v1/m0-m1-20261129/payload-d6a456d895f1/inputs"
+  },
+  "supplemental_gb10": {
+    "originals_in_primary_remaining": 244,
+    "restart": 1,
+    "job": "4460",
+    "boundary": 2816,
+    "suffix_originals": 2184,
+    "tools": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-step4800-20261129/suffix-tools-201dde93e3d9",
+    "side": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-step4800-20261129/ashare/m2_step4800_suffix_2816",
+    "stop": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-step4800-20261129/stops/4460.1",
+    "sha256": "201dde93e3d9730220c1539bb680db48cddb567371d0c281c1f638a54569b956",
+    "node": "pgx03",
+    "external_completed_before_use": true,
+    "frozen_packing_profiles_shared": true
   }
 }
