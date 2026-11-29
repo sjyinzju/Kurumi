@@ -12,13 +12,16 @@ from pathlib import Path
 import pyarrow.dataset as ds
 
 from .numeric_loader import LoadedBatch, NumericDataset
-from .text_input import ALL_CONDITIONS, BUDGET, text_condition
+from .text_input import (ALL_CONDITIONS, BUDGET, fact_positions, nonduplicate_news_parts, render_evidence,
+                         text_condition)
 
 INDEX_COLUMNS = (
     "sample_id", "instrument_id", "issuer_id", "local_trade_date", "asof_utc", "industry_key", "text_version", "news_refs",
     "announcement_refs", "news_tokens", "announcement_tokens", "news_status", "announcement_status", "selection_hash",
 )
 DOC_COLUMNS = ("doc_version_id", "available_at", "kind", "input_text")
+EXCERPT_COLUMNS = ("input_heading", "input_parts", "evidence_keys")
+PART_COLUMNS = ("news_parts", "announcement_parts")
 
 
 @dataclass(frozen=True)
@@ -32,7 +35,10 @@ class NumericTextDataset:
     def __init__(self, numeric, directory, *, migration: TextIndexMigration | None = None, document_cache=8192):
         self.directory = Path(directory).resolve()
         self.numeric = numeric if hasattr(numeric, "load_batch") else NumericDataset(numeric)
-        self.manifest = json.loads((self.directory / "manifest.json").read_text(encoding="utf-8"))
+        self._manifest_path = self.directory / "manifest.json"
+        self._publish_lock = self.directory.with_name(self.directory.name + ".publishing")
+        self._revision = self._stamp()
+        self.manifest = json.loads(self._manifest_path.read_text(encoding="utf-8"))
         self.text_version = self.manifest["text_version"]
         if self.manifest["config"]["industry_profile"] != self.numeric.industry_profile:
             raise ValueError("Numeric and text industry profiles differ. Rebuild affected text references.")
@@ -45,10 +51,22 @@ class NumericTextDataset:
         self.migration = migration
         self.index = ds.dataset(self.directory / "sample_text_index", format="parquet", partitioning="hive")
         self.documents = ds.dataset(self.directory / "documents", format="parquet", partitioning="hive")
+        self._has_excerpts = all(k in self.index.schema.names for k in PART_COLUMNS)
+        self._check_revision()
         self.document_cache = OrderedDict()
         if document_cache < 0:
             raise ValueError("Invalid document cache size")
         self.cache_size = document_cache
+
+    def _stamp(self):
+        if self._publish_lock.exists():
+            raise RuntimeError("Text publication is in progress. Reopen the text dataset after it completes.")
+        state = self._manifest_path.stat()
+        return state.st_ino, state.st_size, state.st_mtime_ns
+
+    def _check_revision(self):
+        if self._stamp() != self._revision:
+            raise RuntimeError("Text dataset revision changed. Reopen the text dataset.")
 
     def iter_sample_ids(self, split, market_id=None):
         return self.numeric.iter_sample_ids(split, market_id)
@@ -62,10 +80,14 @@ class NumericTextDataset:
         for month, pairs in target.items():
             predicate = ((ds.field("month") == month) & ds.field("sample_id").isin([x[0] for x in pairs])
                          & ds.field("local_trade_date").isin(sorted({x[1] for x in pairs})))
-            for row in self.index.to_table(columns=list(INDEX_COLUMNS), filter=predicate).to_pylist():
+            columns = [k for k in INDEX_COLUMNS if k != "text_version" or not self._has_excerpts]
+            if self._has_excerpts:
+                columns.extend(PART_COLUMNS)
+            for row in self.index.to_table(columns=columns, filter=predicate).to_pylist():
                 key = row["sample_id"]
-                if key in rows or row["text_version"] != self.text_version:
+                if key in rows or row.get("text_version", self.text_version) != self.text_version:
                     raise ValueError(f"Invalid indexed row for {key}")
+                row["text_version"] = self.text_version
                 rows[key] = row
         if missing := set(keys) - rows.keys():
             raise KeyError(f"Sample absent from text index: {min(missing)}")
@@ -82,7 +104,8 @@ class NumericTextDataset:
                 missing[int(ref.split(":", 1)[0])].append(ref)
         for year, keys in missing.items():
             predicate = (ds.field("year") == year) & ds.field("doc_version_id").isin(keys)
-            for document in self.documents.to_table(columns=list(DOC_COLUMNS), filter=predicate).to_pylist():
+            columns = DOC_COLUMNS + (EXCERPT_COLUMNS if self._has_excerpts else ())
+            for document in self.documents.to_table(columns=list(columns), filter=predicate).to_pylist():
                 ref = document["doc_version_id"]
                 if ref in active:
                     raise ValueError(f"Duplicate document version {ref}")
@@ -94,6 +117,7 @@ class NumericTextDataset:
         return active
 
     def _attach(self, inputs, ids, audits, condition):
+        self._check_revision()
         if condition not in ALL_CONDITIONS:
             raise ValueError(f"Unknown text condition {condition!r}")
         mapping = self.migration.old_sample_id_by_new_id if self.migration else None
@@ -118,6 +142,11 @@ class NumericTextDataset:
             if (entry["instrument_id"], entry["issuer_id"], entry["asof_utc"]) != expected:
                 raise ValueError(f"Identity or cutoff differs for {sample_id}; rebuild affected text index rows")
             modalities = {}
+            announcement_facts = set()
+            if condition == "both" and self._has_excerpts:
+                for ref, parts in zip(entry["announcement_refs"], entry["announcement_parts"], strict=True):
+                    document = documents[ref]
+                    announcement_facts.update(document["evidence_keys"][i] for i in fact_positions(document, parts))
             for mode, enabled in (("news", use_news), ("announcement", use_announcements)):
                 if not enabled:
                     modalities[mode] = ()
@@ -125,17 +154,22 @@ class NumericTextDataset:
                 if not 0 <= entry[mode + "_tokens"] <= BUDGET:
                     raise ValueError(f"Text token budget exceeded for {sample_id}")
                 context = []
-                for ref in entry[mode + "_refs"]:
+                references = entry[mode + "_refs"]
+                for ref, parts in zip(references, entry.get(mode + "_parts", [()] * len(references)), strict=True):
                     row = documents[ref]
                     if row["kind"] != mode or not row["input_text"] or row["available_at"] is None or (
                         row["available_at"] > asof
                     ):
                         raise ValueError(f"Invalid as-of text reference {ref} for {sample_id}")
-                    context.append(row["input_text"])
+                    if mode == "news" and condition == "both":
+                        parts = nonduplicate_news_parts(row, parts, announcement_facts)
+                    if parts is not None:
+                        context.append(render_evidence(row, parts))
                 modalities[mode] = tuple(context)
             xtext = {"news": modalities["news"], "announcements": modalities["announcement"]}
             attached.append(model_input | {"Xstate": model_input["Xstate"] | {"Xtext": xtext}})
             audit_rows.append(audit | {"text": {**entry, "text_condition": condition}})
+        self._check_revision()
         return tuple(attached), tuple(audit_rows)
 
     def load_batch(self, sample_ids, *, condition):
@@ -164,4 +198,6 @@ class NumericTextDataset:
         conditions = {a["text"]["text_condition"] for a in batch.audit}
         if len(conditions) != 1:
             raise ValueError("One native batch requires one declared text condition")
-        return encoder.plan_batch(batch, cache=cache, text_version=self.text_version, text_condition=conditions.pop())
+        # The encoder also hashes the complete rendered request under this format namespace.
+        cache_revision = "cn-text-request.v1" if self._has_excerpts else self.text_version
+        return encoder.plan_batch(batch, cache=cache, text_version=cache_revision, text_condition=conditions.pop())

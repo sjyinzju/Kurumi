@@ -1,0 +1,191 @@
+"""Replay the original review pairs through both actual training inputs."""
+
+from __future__ import annotations
+
+import argparse
+import re
+from collections import Counter, defaultdict
+from datetime import date
+from pathlib import Path
+
+import duckdb
+
+from compare_cn_text_evidence import benchmark, benchmark_ids, independent_anchors, quantiles
+from kurumi.cn_text_corpus import IdentityHistory
+from kurumi.cn_text_facts import company_facts, normal_literal
+from kurumi.cn_text_index import LOOKBACK
+from kurumi.cn_text_sources import read_json, write_json
+from kurumi.karpo_numeric import KarpoNumericEncoder
+from kurumi.numeric_loader import NumericDataset
+from kurumi.text_dataset import NumericTextDataset
+from kurumi.text_input import fact_positions
+from measure_cn_text_update import novel_in_input
+from verify_cn_text import document_bodies, view
+
+
+def as_text(value):
+    # The historical rubric is literal. Ignore the extra row/column layout markers.
+    return re.sub(r"[\s|]+", "", normal_literal(value))
+
+
+def corpus_rows(con, directory, *, original_ids=None, hashes=None):
+    view(con, "review_docs", directory / "documents/**/*.parquet")
+    condition, values = ("doc_version_id", original_ids) if original_ids is not None else ("raw_hash", hashes)
+    return con.execute(f"""
+        SELECT * EXCLUDE(body_text) FROM review_docs WHERE {condition} IN (SELECT unnest(?))
+    """, [list(values)]).to_arrow_table().to_pylist()
+
+
+def review(con, numeric, before, after, checkpoint, *, examples=None):
+    import torch
+
+    torch.set_num_threads(1)
+    historical = read_json(before / "evidence-comparison.json")
+    pairs = historical["review"]
+    identity = IdentityHistory(con, numeric)
+    before_rows = {r["doc_version_id"]: r for r in corpus_rows(con, before,
+                  original_ids={p["doc_version_id"] for p in pairs})}
+    before_bodies = dict(document_bodies(before, {r["body_owner_ref"] for r in before_rows.values()}))
+    after_rows = defaultdict(list)
+    for row in corpus_rows(con, after, hashes={p["original_sha256"] for p in pairs}):
+        after_rows[row["raw_hash"]].append(row)
+    after_bodies = dict(document_bodies(after, {r["body_owner_ref"] for rows in after_rows.values() for r in rows}))
+    ids = sorted({p["sample_id"] for p in pairs})
+    numeric_loader = NumericDataset(numeric)
+    loader_before = NumericTextDataset(numeric_loader, before)
+    loader_after = NumericTextDataset(numeric_loader, after)
+    encoder = KarpoNumericEncoder.from_checkpoint(checkpoint)
+    inputs = {}
+    fact_density = defaultdict(Counter)
+    for offset in range(0, len(ids), 16):
+        subset = ids[offset:offset + 16]
+        same = numeric_loader.load_batch(subset)
+        start, base_audit = same.model_input, same.audit
+        prior, prior_audit = loader_before._attach(start, subset, base_audit, "both")
+        current, audit = loader_after._attach(start, subset, base_audit, "both")
+        assert all(a["Xchoice"] == b["Xchoice"] and {k: v for k, v in a["Xstate"].items() if k != "Xtext"}
+                   == {k: v for k, v in b["Xstate"].items() if k != "Xtext"}
+                   for a, b in zip(prior, current, strict=True))
+        empty = [x | {"Xstate": x["Xstate"] | {"Xtext": {"news": (), "announcements": ()}}} for x in start]
+        for key, left, right, zero, clock in zip(subset, prior, current, empty, audit, strict=True):
+            z, p, n = (encoder.plan(x)[0].length for x in (zero, left, right))
+            inputs[key] = (left["Xstate"]["Xtext"], right["Xstate"]["Xtext"], clock, z, p, n)
+        for label, directory, models, rows in (("before", before, prior, prior_audit), ("after", after, current, audit)):
+            refs = {ref for item in rows for mode in ("news", "announcement") for ref in item["text"][mode + "_refs"]}
+            docs = {r["doc_version_id"]: r for r in corpus_rows(con, directory, original_ids=refs)} if refs else {}
+            for model, item in zip(models, rows, strict=True):
+                observed, novel = set(), set()
+                duplicate = 0
+                facts = model["Xstate"]["Xstock"]["fundamentals"]
+                for mode in ("news", "announcement"):
+                    selected = item["text"][mode + "_refs"]
+                    channel = "news" if mode == "news" else "announcements"
+                    rendered = "\n".join(model["Xstate"]["Xtext"][channel])
+                    masks = item["text"].get(mode + "_parts", [()] * len(selected))
+                    for ref, mask in zip(selected, masks, strict=True):
+                        doc = docs[ref]
+                        if doc["evidence_issuer_id"] != item["issuer_id"]:
+                            continue
+                        parts = doc.get("input_parts") or doc["input_text"].split("\n", 2)[-1].splitlines()
+                        for pos in fact_positions(doc, mask):
+                            if parts[pos] not in rendered:
+                                continue
+                            fact = doc["evidence_keys"][pos]
+                            duplicate += fact in observed
+                            observed.add(fact)
+                            if novel_in_input(parts[pos], doc, facts):
+                                novel.add(fact)
+                fact_density[label].update(facts=len(observed), novel=len(novel), duplicate=duplicate)
+    totals = defaultdict(Counter)
+    reasons = defaultdict(Counter)
+    rows = []
+    seen = set()
+    example_rows = []
+    for pair in pairs:
+        sid, key, mode = (pair[k] for k in ("sample_id", "doc_version_id", "modality"))
+        previous = before_rows[key]
+        instrument = sid.split("|")[1]
+        asof = date.fromisoformat(sid.rsplit("|", 1)[1])
+        name = identity.name_at(instrument, previous["published_local_day"])
+        anchors = independent_anchors(previous, before_bodies[previous["body_owner_ref"]], name)
+        anchors = [a for a in anchors if (instrument, normal_literal(a)) not in seen]
+        seen.update((instrument, normal_literal(a)) for a in anchors)
+        if len(anchors) != pair["anchors"]:
+            raise AssertionError(f"Historical reference anchors changed for {key}")
+        left, right, audit, base, old_tokens, new_tokens = inputs[sid]
+        source_docs = after_rows[pair["original_sha256"]]
+        allowed = [d for d in source_docs if d["available_at"] and d["available_at"] <= audit["asof_utc"]
+                   and 0 <= (asof-d["published_local_day"]).days < LOOKBACK[
+                       "company_news" if mode == "news" else d["document_class"]]]
+        safe_bodies = [after_bodies[d["body_owner_ref"]] for d in source_docs]
+        attributed = []
+        for d in allowed:
+            if d["parse_status"] != "ok":
+                continue
+            row = d | {"symbol": d["source_symbol"], "exchange": d["source_exchange"], "section": d["source_section"]}
+            body = after_bodies[d["body_owner_ref"]]
+            links = identity.associate(row, body, d["published_local_day"])
+            for (candidate, _), spans in company_facts(row, body, identity, d["published_local_day"], links).items():
+                if candidate == instrument:
+                    attributed.extend(s[-1] for s in spans)
+        issuer = identity.issuers[instrument]
+        packaged = [d["input_text"] for d in allowed if d["evidence_issuer_id"] == issuer and d["input_text"]]
+        left_text = as_text("\n".join((*left["news"], *left["announcements"])))
+        right_text = as_text("\n".join((*right["news"], *right["announcements"])))
+        stages = {"full_text": [as_text(b) for b in safe_bodies], "time_valid": [as_text(after_bodies[d["body_owner_ref"]])
+                    for d in allowed], "attributed": [as_text(s) for s in attributed],
+                  "document_packed": [as_text(b) for b in packaged]}
+        trace = Counter()
+        for anchor in anchors:
+            target = as_text(anchor)
+            trace["anchors"] += 1
+            trace["before_model"] += target in left_text
+            trace["after_model"] += target in right_text
+            for phase, bodies in stages.items():
+                trace[phase] += any(target in b for b in bodies)
+            if target not in right_text:
+                reason = next((phase for phase, bodies in stages.items() if not any(target in b for b in bodies)),
+                              "dedup_or_sample_budget")
+                reasons[mode][reason] += 1
+                trace[f"lost.{reason}"] += 1
+        channel = "news" if mode == "news" else "announcements"
+        trace["before_empty"] = int(not left[channel])
+        trace["after_empty"] = int(not right[channel])
+        trace["before_empty_recovered"] = int(not left[channel] and trace["after_model"] > 0)
+        totals[mode].update(trace)
+        rows.append(dict(sample_id=sid, original_sha256=pair["original_sha256"], modality=mode,
+                         source=pair["source"], split=audit["split"], **trace))
+        if examples and mode == "news" and (not left[channel] or not right[channel]) and len(example_rows) < 30:
+            example_rows.append(dict(sample_id=sid, original_sha256=pair["original_sha256"], title=previous["title"],
+                                     labels=anchors, before=left[channel], after=right[channel], trace=dict(trace),
+                                     new_attributed=attributed[:8]))
+    if examples:
+        write_json(examples, example_rows)
+    token_buckets = {k: [value[part] for value in inputs.values()] for k, part in (("base", 3), ("before", 4), ("after", 5))}
+    return dict(seed=historical["seed"], pairs=historical["pairs"], unique_samples=len(ids), modalities=dict(totals),
+                literal_loss_reasons=dict(reasons), review=rows, actual_selected_fact_counts=dict(fact_density),
+                native_tokens={k: quantiles(v) for k, v in token_buckets.items()},
+                native_marginal={k: dict(sum=sum(v), **quantiles(v)) for k, v in (
+                    (k, [x-z for x, z in zip(token_buckets[k], token_buckets["base"], strict=True)])
+                    for k in ("before", "after"))})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("numeric", "before", "after", "tokenizer", "cache", "output"):
+        parser.add_argument("--" + name, required=True, type=Path)
+    parser.add_argument("--examples", type=Path)
+    parser.add_argument("--cpu", action="store_true")
+    args = parser.parse_args()
+    with duckdb.connect(config={"threads": 2, "memory_limit": "1600MB"}) as con:
+        data = review(con, args.numeric, args.before, args.after, args.tokenizer, examples=args.examples)
+        write_json(args.output, data)
+        if args.cpu:
+            ids = benchmark_ids(con, args.numeric, args.before)
+            data["cpu"] = {label: benchmark(con, args.numeric, text, args.tokenizer, args.cache / label, ids=ids)
+                           for label, text in (("before", args.before), ("after", args.after))}
+            write_json(args.output, data)
+
+
+if __name__ == "__main__":
+    main()

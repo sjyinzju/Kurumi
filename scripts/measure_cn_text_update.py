@@ -1,0 +1,317 @@
+"""Count the facts in indexed excerpts on the fixed and V3 supervised populations."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+from collections import Counter, defaultdict
+from datetime import date
+from pathlib import Path
+
+import duckdb
+import pyarrow as pa
+
+from kurumi.cn_text_index import SPLIT_COUNTS, checked_anchor
+from kurumi.cn_text_sources import file_hash, read_json, write_json
+from kurumi.numeric_loader import FINANCIALS
+from verify_cn_text import view
+
+BUSINESS = re.compile(
+    r"中标|中选|订单|合同|履约|回购|增持|减持|质押|股权转让|收购|重组|终止本次|冻结|解禁|"
+    r"立案|处罚|罚款|判决|仲裁|起诉|被诉|违约|逾期|偿债|资金占用|担保|审计意见|持续经营|"
+    r"公开谴责|通报批评|监管警示|保留意见|无法表示意见|"
+    r"投产|开工|减产|停产|复产|产能|生产基地|许可证|批复|事故|客户|供应商|分部|分产品|"
+    r"(?:主要原因|主要系|主要由于|受[^，。]{2,28}影响|新增限制|经营变化)"
+)
+TEMPLATE = re.compile(r"敬请投资者|误导性陈述|重大遗漏|详见.{0,10}(?:披露|网站)|审议通过.{0,16}工作报告")
+METRICS = (
+    ("revenue_ttm", r"营业(?:总)?收入"), ("net_income_parent_ttm", r"归属于.{0,20}净利润"),
+    ("operating_cashflow_ttm", r"经营活动.{0,14}现金流量净额"),
+    ("assets", r"总资产|资产总计"), ("liabilities", r"负债合计|总负债"),
+    ("parent_equity", r"归属于.{0,22}(?:净资产|所有者权益)"),
+)
+SCALES = {"元": 1, "千元": 1_000, "万元": 10_000, "亿元": 100_000_000}
+REPORT_PERIOD = re.compile(r"(20\d{2})\s*年\s*(年度|半年度|第一季度|第三季度|一季|三季|中期)")
+UNIT = re.compile(r"(?:单位\s*[:：]\s*(?:人民币)?|[（(](?:人民币)?)([千万元亿]*元)")
+PERIOD = {"年度": (12, 31), "第一季度": (3, 31), "一季": (3, 31), "第三季度": (9, 30),
+          "三季": (9, 30), "半年度": (6, 30), "中期": (6, 30)}
+MEASUREMENT = pa.struct([("field", pa.string()), ("period", pa.date32()), ("amount", pa.float64()),
+                         ("precision", pa.float64()), ("comparable_window", pa.bool_())])
+
+
+def classify(part, title, document_class):
+    """Conservative evidence rubric. Unknown units or reporting periods remain unclassified."""
+    concrete = bool(BUSINESS.search(part) and not TEMPLATE.search(part))
+    match = REPORT_PERIOD.search(title) if document_class == "periodic" else None
+    if not match or not re.search(r"本报告期|本期金额|本期末|本季度|本年末", part) or re.search(r"美元|港币", part):
+        return concrete, []
+    year, term = match.groups()
+    period = date(int(year), *PERIOD[term])
+    measures = []
+    global_unit = UNIT.search(part)
+    for field, name in METRICS:
+        row = re.search(r"(?:^|[\s|])(?:" + name + r")(?:[（(](?:人民币)?([千万元亿]*元)[）)])?"
+                        r"[ \t|]+([-+−]?\d[\d,]*(?:\.\d+)?)(?![.%\d])", part)
+        if not row or not (unit := row[1] or (global_unit[1] if global_unit else None)) or unit not in SCALES:
+            continue
+        number = row[2].replace(",", "").replace("−", "-")
+        scale = SCALES[unit]
+        measures.append(dict(field=field, period=period, amount=float(number) * scale,
+                             precision=.5 * scale / 10 ** len(number.partition(".")[2]),
+                             comparable_window=not field.endswith("_ttm") or term == "年度"))
+    return concrete, measures
+
+
+def document_facts(con, name, directory, previous, network):
+    stored = "body_store" in read_json(directory / "manifest.json")
+    columns = "input_parts" if stored else "NULL"
+    src = directory / "documents/**/*.parquet"
+    view(con, "fact_documents", src)
+    records = []
+    original_ids = set(con.execute("SELECT DISTINCT doc_id,raw_hash FROM fact_documents WHERE parse_status='ok'").fetchall())
+    q = con.execute(f"""
+        SELECT doc_version_id,doc_id,original_version_id,body_hash,raw_hash,evidence_keys,evidence_issuer_id,
+               provider,kind,document_class,event_thread,title,input_text,{columns}
+        FROM fact_documents WHERE parse_status='ok' AND input_text IS NOT NULL AND evidence_issuer_id IS NOT NULL
+    """)
+    while batch := q.fetchmany(1024):
+        for ref, doc_id, instance, body, raw, keys, issuer, source, mode, family, event, title, block, parts in batch:
+            if family == "event":
+                event = event or doc_id
+            parts = parts or block.split("\n", 2)[-1].splitlines()
+            if len(parts) != len(keys):
+                raise ValueError(f"Evidence text and fact offsets disagree for {ref}")
+            if (doc_id, raw) in previous:
+                origin = "existing_source"
+            else:
+                origin = "network" if raw in network else "local_recovery"
+            for pos, (key, part) in enumerate(zip(keys, parts, strict=True)):
+                novel, measures = classify(part, title, family)
+                records.append(dict(ref=ref, pos=pos, fact=key, issuer=issuer, source=source, mode=mode, family=family,
+                                    event=event, instance=instance, body=body, origin=origin, concrete=novel,
+                                    measures=measures))
+    schema = pa.schema([(c, pa.string()) for c in ("ref", "fact", "issuer", "source", "mode", "family", "event",
+                                                    "instance", "body", "origin")]
+                       + [("pos", pa.int16()), ("concrete", pa.bool_()), ("measures", pa.list_(MEASUREMENT))])
+    con.register(name, pa.Table.from_pylist(records, schema))
+    return stored, original_ids
+
+
+def measure_selected(con, directory, year, name, modern, precision, *, trace=False):
+    view(con, "indexed", directory / f"sample_text_index/month={year}-*/part.parquet")
+    compatible = "i.asof_utc=e.asof_utc AND i.instrument_id=e.instrument_id AND i.issuer_id=e.issuer_id AND i.split=e.split"
+    projections = []
+    for mode in ("news", "announcement"):
+        pick = f"list_extract(i.{mode}_parts,r.ordinality)" if modern else "[]::SMALLINT[]"
+        projections.append(f"""
+            SELECT e.sample_id,e.amounts,e.fiscal_period_end,e.reporting_currency,e.fundamental_snapshot_id,
+                   e.asof_utc,e.fund_available_at,f.*
+            FROM cohort e JOIN indexed i USING(sample_id), unnest(i.{mode}_refs) WITH ORDINALITY r(ref,ordinality)
+            JOIN {name} f ON r.ref=f.ref
+            WHERE {compatible} AND f.issuer=e.issuer_id AND (len({pick})=0 OR list_contains({pick},f.pos))
+        """)
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE selected AS
+        SELECT x.* EXCLUDE(amounts,measures), concrete OR EXISTS (
+            SELECT 1 FROM unnest(measures) AS t(m)
+            WHERE NOT m.comparable_window OR fiscal_period_end IS DISTINCT FROM m.period OR
+                  reporting_currency IS DISTINCT FROM 'CNY' OR fund_available_at>asof_utc OR
+                  NOT coalesce(isfinite(map_extract_value(amounts,m.field)), false) OR
+                  abs(map_extract_value(amounts,m.field)-m.amount)>
+                       greatest(m.precision,abs(map_extract_value(amounts,m.field))*{precision})
+        ) AS novel, len(measures)>0 OR concrete AS classified
+        FROM ({' UNION ALL '.join(projections)}) x
+    """)
+    source_stats = con.execute("""
+        SELECT source,mode,origin,count(DISTINCT sample_id),count(DISTINCT sample_id) FILTER(novel),count(*)
+        FROM selected GROUP BY ALL
+        UNION ALL SELECT 'ALL','all','all',count(DISTINCT sample_id),count(DISTINCT sample_id) FILTER(novel),count(*)
+        FROM selected
+    """).fetchall() if trace else []
+    used = con.execute("SELECT DISTINCT source,mode,origin,instance,body,event,fact FROM selected").fetchall() if trace else []
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE {name}_samples AS
+        WITH per_sample AS (
+          SELECT sample_id,count(*)>0 AS company,
+              bool_or(mode='news') AS news,bool_or(mode='announcement') AS announcement,
+              bool_or(novel) AS novel,bool_or(novel AND mode='news') AS novel_news,
+              bool_or(novel AND mode='announcement') AS novel_announcement,
+              bool_or(classified AND NOT novel) AS repeated_metric,
+              count(DISTINCT fact) AS independent_facts,count(DISTINCT fact) FILTER(novel) AS novel_facts,
+              count(*)-count(DISTINCT fact) AS repeated_refs
+          FROM selected GROUP BY sample_id
+        ) SELECT e.sample_id,e.split,e.exchange,i.sample_id IS NOT NULL AND {compatible} AS compatible,
+               coalesce(i.industry_key IS NOT DISTINCT FROM e.industry_key AND {compatible},false) AS industry_compatible,
+               p.* EXCLUDE(sample_id),coalesce(i.news_tokens,0) + coalesce(i.announcement_tokens,0) AS stand_alone_tokens
+          FROM cohort e LEFT JOIN indexed i USING(sample_id) LEFT JOIN per_sample p USING(sample_id)
+    """)
+    return source_stats, used
+
+
+def novel_in_input(part, document, fundamentals):
+    concrete, measures = classify(part, document["title"], document["document_class"])
+    for measure in measures:
+        visible = fundamentals.get(measure["field"])
+        if (not measure["comparable_window"] or measure["period"] != fundamentals.get("fiscal_period_end")
+                or fundamentals.get("reporting_currency") != "CNY" or visible is None
+                or abs(visible - measure["amount"]) > max(measure["precision"], abs(visible) * 0.000005)):
+            return True
+    return concrete
+
+
+def measure(anchor, before, after, v3, network, cache, m2=None):
+    numeric, _, _ = checked_anchor(anchor)
+    base_m = read_json(before / "manifest.json")
+    final_m = read_json(after / "manifest.json") if after else None
+    if final_m and final_m["sample_manifest_sha256"] != base_m["sample_manifest_sha256"]:
+        raise ValueError("Supervision manifest changed")
+    m2_inputs = {}
+    if m2:
+        seal = read_json(m2 / "manifest.json")
+        if not v3 or seal["source_v3_pool_manifest_sha256"] != file_hash(v3 / "manifest.json"):
+            raise ValueError("The local M2 selection has a different source pool")
+        m2_inputs = {kind: file_hash(m2 / (kind + ".parquet")) for kind in ("train", "validation")}
+        for kind, digest in m2_inputs.items():
+            if seal["files"][kind + ".parquet"]["sha256"] != digest:
+                raise ValueError(f"Sealed M2 {kind} sample list changed")
+    labels = ("company", "news", "announcement", "novel", "novel_news", "novel_announcement", "repeated_metric")
+    metrics = ("eligible", "compatible", "industry_compatible", *labels, "independent_facts", "novel_facts",
+               "repeated_refs", "stand_alone_tokens")
+    network_hashes = set(network)
+    counts = defaultdict(Counter)
+    gains = Counter()
+    transitions = Counter()
+    gains_by_origin = Counter()
+    used_facts = set()
+    m2_expected = {}
+    years = sorted({int(p.name[6:10]) for p in (before / "sample_text_index").glob("month=*")})
+    cfg = {"threads": 3, "memory_limit": "2200MB", "temp_directory": str(cache)}
+    with duckdb.connect(config=cfg) as con:
+        old, previous = document_facts(con, "prior", before, (), ())
+        new = document_facts(con, "updated", after, previous, network_hashes)[0] if after else None
+        view(con, "anchor_eligibility", numeric / "reports/training_samples.parquet")
+        view(con, "securities", numeric / "reference/security_history.parquet", "instrument_id,exchange")
+        if v3:
+            view(con, "pool", v3 / "pool.parquet", "sample_id,local_trade_date,security_id,exchange,split")
+        for kind in m2_inputs:
+            view(con, "m2_" + kind, m2 / (kind + ".parquet"), "sample_id,local_trade_date")
+            size, distinct = con.execute(f"SELECT count(*),count(DISTINCT sample_id) FROM m2_{kind}").fetchone()
+            if size != distinct:
+                raise ValueError(f"Sealed M2 list contains duplicate sample IDs: {kind}")
+            m2_expected["m2_" + kind] = size
+        cohorts = ["fixed"] + (["v3"] if v3 else []) + ["m2_" + kind for kind in m2_inputs]
+        for year in years:
+            view(con, "anchor_samples", numeric / f"samples/market_id=CN/year={year}/*.parquet")
+            if v3:
+                view(con, "points", v3 / f"points/{year}.parquet")
+            for cohort in cohorts:
+                if cohort == "fixed":
+                    view(con, "finance", numeric / "stock_fundamental_asof/**/*.parquet")
+                    population = """
+                        SELECT s.sample_id,s.asof_utc,s.instrument_id,s.issuer_id,s.split,h.exchange,s.fundamental_snapshot_id,
+                               classification_version || '|' || industry_code_asof AS industry_key
+                        FROM anchor_samples s SEMI JOIN anchor_eligibility a USING(sample_id,local_trade_date,split)
+                        LEFT JOIN securities h USING(instrument_id)
+                    """
+                else:
+                    view(con, "finance", v3 / "context/stock_fundamental_asof/shared.parquet")
+                    selection = f"SEMI JOIN {cohort} m USING(sample_id,local_trade_date)" if cohort.startswith("m2_") else ""
+                    population = f"""
+                        SELECT p.sample_id,t.asof_utc,p.security_id AS instrument_id,t.issuer_id,p.split,p.exchange,
+                               t.fundamental_snapshot_id,t.identity.classification_version || '|' ||
+                               t.identity.industry_code_asof AS industry_key
+                        FROM (SELECT * FROM pool WHERE year(local_trade_date)={year}) p {selection}
+                        LEFT JOIN points t USING(sample_id,local_trade_date)
+                    """
+                amounts = ",".join("f." + k for k in FINANCIALS)
+                con.execute(f"""
+                    CREATE OR REPLACE TEMP TABLE cohort AS SELECT p.*,f.fiscal_period_end,f.reporting_currency,
+                        f.available_at AS fund_available_at,map({list(FINANCIALS)},[{amounts}]) AS amounts
+                    FROM ({population}) p LEFT JOIN finance f USING(fundamental_snapshot_id,issuer_id)
+                """)
+                if cohort.startswith("m2_") and not con.execute("SELECT EXISTS (SELECT 1 FROM cohort)").fetchone()[0]:
+                    continue
+                precision = 0.000005 if cohort == "fixed" else 0.005
+                measure_selected(con, before, year, "prior", old, precision)
+                if after:
+                    sources, used = measure_selected(con, after, year, "updated", new, precision, trace=cohort == "fixed")
+                    used_facts.update(used)
+                    for source, mode, origin, n, novel_n, refs in sources:
+                        for label, value in (("samples", n), ("novel_samples", novel_n), ("fact_refs", refs)):
+                            gains[(source, mode, origin, label)] += value
+                    flags = con.execute("""
+                        SELECT count(*) FILTER (b.company AND NOT coalesce(a.company,false)),
+                               count(*) FILTER (a.company AND NOT coalesce(b.company,false)),
+                               count(*) FILTER (b.novel AND NOT coalesce(a.novel,false)),
+                               count(*) FILTER (a.novel AND NOT coalesce(b.novel,false))
+                        FROM prior_samples a JOIN updated_samples b USING(sample_id)
+                    """).fetchone()
+                    for label, value in zip(("company_gained", "company_removed", "novel_gained", "novel_removed"),
+                                            flags, strict=True):
+                        transitions[(cohort, label)] += value
+                    if cohort == "fixed":
+                        for origin, company_gain, novel_gain in con.execute("""
+                            SELECT b.origin,count(DISTINCT b.sample_id) FILTER (NOT coalesce(a.company,false)),
+                                   count(DISTINCT b.sample_id) FILTER (b.novel AND NOT coalesce(a.novel,false))
+                            FROM selected b JOIN prior_samples a USING(sample_id) GROUP BY b.origin
+                        """).fetchall():
+                            gains_by_origin[(origin, "company_gained")] += company_gain
+                            gains_by_origin[(origin, "novel_gained")] += novel_gain
+                for phase in ("prior", "updated") if after else ("prior",):
+                    flags = ",".join(f"count(*) FILTER({key})" for key in ("compatible", "industry_compatible", *labels))
+                    q = con.execute(f"""
+                        SELECT split,exchange,count(*),{flags},coalesce(sum(independent_facts),0),
+                               coalesce(sum(novel_facts),0),coalesce(sum(repeated_refs),0),sum(stand_alone_tokens)
+                        FROM {phase}_samples GROUP BY GROUPING SETS ((split),(exchange),())
+                    """)
+                    for split, venue, *values in q.fetchall():
+                        dimensions = [("split", split)] if split else [("exchange", venue)] if venue else [
+                            ("overall", "all"), ("year", str(year))]
+                        for dimension, key in dimensions:
+                            counts[(cohort, phase, dimension, key)].update(dict(zip(metrics, values, strict=True)))
+            print(f"Measured {year}", flush=True)
+    for (cohort, phase, dimension, key), stats in counts.items():
+        if cohort == "fixed" and dimension == "split" and stats["eligible"] != SPLIT_COUNTS[key]:
+            raise AssertionError(f"Anchored supervision count changed in {phase}/{key}")
+        if dimension == "overall" and cohort in m2_expected and stats["eligible"] != m2_expected[cohort]:
+            raise AssertionError(f"The V3 pool join lost M2 sample keys in {phase}/{cohort}")
+        stats["target_80"] = (4 * stats["eligible"] + 4) // 5
+        for metric in ("company", "novel"):
+            stats[f"{metric}_gap"] = max(0, stats["target_80"] - stats[metric])
+    sources = defaultdict(lambda: [set(), set(), set(), set()])
+    for source, mode, origin, instance, body, event, fact in used_facts:
+        for key in ((source, mode, origin), ("ALL", "all", "all")):
+            for collection, value in zip(sources[key], (body, event, fact, instance), strict=True):
+                if value:
+                    collection.add(value)
+    return dict(before=base_m["text_version"], after=final_m["text_version"] if final_m else None,
+                anchor_sample_sha256=base_m["sample_manifest_sha256"],
+                v3_pool_sha256=file_hash(v3 / "pool.parquet") if v3 else None,
+                m2_sample_lists_sha256=m2_inputs,
+                transition_counts={cohort: {key: v for (scope, key), v in transitions.items() if scope == cohort}
+                                   for cohort in sorted({scope for scope, _ in transitions})},
+                gained_samples_by_origin=[dict(origin=origin, company=gains_by_origin[(origin, "company_gained")],
+                                               novel=gains_by_origin[(origin, "novel_gained")])
+                                          for origin in sorted({key for key, _ in gains_by_origin})],
+                strata=[dict(cohort=a, revision=b, dimension=c, group=d, **v)
+                        for (a, b, c, d), v in sorted(counts.items())],
+                source_use=[dict(source=a, modality=b, origin=c, unique_bodies=len(v[0]), identified_event_groups=len(v[1]),
+                                 unique_facts=len(v[2]), document_versions=len(v[3]),
+                                 **{k: gains[a, b, c, k] for k in ("samples", "novel_samples", "fact_refs")})
+                            for (a, b, c), v in sorted(sources.items())])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("numeric", "before", "cache", "output"):
+        parser.add_argument("--" + name, required=True, type=Path)
+    for name in ("after", "v3", "m2", "acquired"):
+        parser.add_argument("--" + name, type=Path)
+    args = parser.parse_args()
+    acquired = read_json(args.acquired)["new_raw_hashes"] if args.acquired else []
+    write_json(args.output, measure(args.numeric, args.before, args.after, args.v3, acquired, args.cache, args.m2))
+
+
+if __name__ == "__main__":
+    main()

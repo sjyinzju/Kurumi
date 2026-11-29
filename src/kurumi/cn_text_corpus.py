@@ -29,9 +29,10 @@ from .cn_text_sources import (
     write_json,
 )
 from .karpo_numeric import KARPO_ENCODING_FILES
+from .cn_text_store import text_quality
 
 CLEANING_VERSION = "cn-original-spans.v1"
-HTML_PARSER_VERSION = "cn-archived-article-html.v2"
+HTML_PARSER_VERSION = "cn-archived-article-html.v3"
 PDF_CACHE_TAG = "pdf-cn-original-spans.v1"  # PyMuPDF 1.26.7
 ASSOCIATION_VERSION = "cn-historical-identity.v1"
 DEDUP_VERSION = "same-facts-shingles.v2"
@@ -309,13 +310,44 @@ def html_body(capture, row, receipt):
             row["title"] = title.get_text(" ", strip=True)
     if not container:
         return ""
-    for element in container.select("script, style, iframe, .share, .print"):
+    for element in container.select("script, style, iframe, noscript, nav, .share, .print, .advertisement, .related-news"):
         element.decompose()
     for element in container.select("br"):
         element.replace_with("\n")
-    sections = [t.get_text(" ", strip=True) for t in container.select("p, tr, li")
-                if not any(p.name in {"p", "tr", "li"} for p in t.parents)]
-    return body_normalize("\n\n".join(t for t in sections if t) if sections else container.get_text("\n", strip=True))
+    from bs4 import NavigableString
+
+    def blocks(element):
+        inline = []
+        for child in element.children:
+            if isinstance(child, NavigableString):
+                inline.append(str(child))
+                continue
+            if child.name not in {"table", "p", "li", "div", "section", "article", "center", "h2", "h3", "h4"}:
+                inline.append(child.get_text(" "))
+                continue
+            if inline:
+                yield SPACE.sub(" ", "".join(inline)).strip()
+                inline.clear()
+            if child.name == "table":
+                caption = child.find("caption")
+                rows = [caption.get_text(" ", strip=True)] if caption else []
+                for tr in child.find_all("tr"):
+                    cells = []
+                    for cell in tr.find_all(["td", "th"], recursive=False):
+                        value = cell.get_text(" ", strip=True)
+                        for attribute, label in (("colspan", "列"), ("rowspan", "行")):
+                            if (extent := str(cell.get(attribute, "1"))).isdigit() and int(extent) > 1:
+                                value += f"（跨{extent}{label}）"
+                        cells.append(value)
+                    if cells:
+                        rows.append(" | ".join(cells))
+                yield "\n".join(rows)
+            else:
+                yield from blocks(child)
+        if inline:
+            yield SPACE.sub(" ", "".join(inline)).strip()
+
+    return body_normalize("\n\n".join(t for t in blocks(container) if t and not CHROME.match(t)))
 
 
 def pdf_body(payload: bytes):
@@ -351,7 +383,7 @@ def source_metadata(row):
     return f"{title}\n{provider} · {stamp}"
 
 
-def evidence_spans(body):
+def evidence_spans(body, *, split_long=True):
     """Yield original spans, with physical pages when the extraction contains page breaks."""
     pages = body.split("\f")
     repeated = Counter()
@@ -365,7 +397,7 @@ def evidence_spans(body):
             if not base:
                 continue
             # PDF paragraph reconstruction stays within a source page; broad splitting only at sentence boundaries.
-            pieces = [m for m in re.finditer(r"[^。！？]*[。！？]+|[^。！？]+$", base)] if len(base) > 360 else []
+            pieces = [m for m in re.finditer(r"[^。！？]*[。！？]+|[^。！？]+$", base)] if split_long and len(base) > 360 else []
             bounds = [(m.start(), m.end()) for m in pieces] if pieces else [(0, len(base))]
             for lo, hi in bounds:
                 literal = base[lo:hi]
@@ -463,7 +495,19 @@ def initial_document(row, capture, known_bodies, cache, prior_cache=None):
     receipt = row.get("_body_receipt")
     if receipt and receipt["query_status"] != "ok":
         return row | dict(body="", parse_status="download_failed", parser=None)
-    if receipt and row["kind"] == "news":
+    stored = capture.texts.original(raw_hash) if raw_hash else None
+    if stored:
+        try:
+            body = capture.texts.read(stored["body_hash"]) if stored["body_hash"] else ""
+        except (OSError, ValueError):
+            return row | dict(body="", parse_status="body_hash_mismatch", parser=stored["parser"])
+        status = stored["parse_status"]
+        metadata = stored.get("metadata", {})
+        if status == "ok":
+            status = text_quality(body, metadata.get("title") or row["title"])
+        return row | metadata | dict(body=body, parse_status=status, parser=stored["parser"],
+            raw_file_state=stored["raw_file_state"], failure_reason=stored.get("failure_reason"))
+    if receipt and row["kind"] == "news" and receipt.get("raw_ref"):
         return parsed_html(row, capture, receipt)
     if raw_hash and raw_hash in known_bodies:
         try:
@@ -515,20 +559,30 @@ def initial_document(row, capture, known_bodies, cache, prior_cache=None):
                                      capture, known_bodies, cache, prior_cache)
                     if row["kind"] == "announcement" else parsed_html(row, capture, receipt)
                 )
+    disposition = "read_only_source" if raw_hash and raw_ref else None
+    if parse_status == "ok" and raw_hash:
+        write_json(capture.texts.original_path(raw_hash), {
+            "raw_hash": raw_hash, "raw_media": "pdf", "raw_file_state": disposition, "parser": parser,
+            "parse_status": parse_status, "body_hash": capture.texts.put(body),
+        })
     return row | dict(body=body, parse_status=parse_status, raw_hash=raw_hash, raw_ref=raw_ref,
-                      retrieved_at=retrieved, parser=parser)
+                      retrieved_at=retrieved, parser=parser, raw_file_state=disposition)
 
 
 def parsed_html(row, capture, receipt):
-    row = row.copy()
+    original = row
+    row = dict(row)
     try:
         body = html_body(capture, row, receipt)
-        status = quality(body)
+        status = text_quality(body, row["title"])
     except (OSError, ValueError):
         body = ""
         status = "html_parse_failed"
+    metadata = {k: row[k] for k in ("title", "published_raw", "time_evidence") if row.get(k) != original.get(k)}
+    stored = capture.texts.register_html(receipt["raw_hash"], body, status, HTML_PARSER_VERSION, metadata)
     return row | dict(body=body, parse_status=status, raw_hash=receipt["raw_hash"], raw_ref=receipt["raw_ref"],
-                      retrieved_at=receipt["retrieved_at"], parser=HTML_PARSER_VERSION)
+                      retrieved_at=receipt["retrieved_at"], parser=HTML_PARSER_VERSION,
+                      raw_file_state=stored["raw_file_state"])
 
 
 def _local_row(provider, url, native_id, title, published, ts_code, path, receipt, *,

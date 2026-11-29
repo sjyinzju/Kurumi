@@ -5,23 +5,25 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import defaultdict
+from types import SimpleNamespace
 
 from .cn_text_corpus import ECONOMIC, SPACE, evidence_spans, normalized_body, source_metadata
 from .cn_text_sources import sha
 
-EVIDENCE_VERSION = "cn-company-evidence.v1"
+EVIDENCE_VERSION = "cn-company-evidence.v2"
 LIMITS = {
-    "conservative": {"news": 480, "event": 620, "periodic": 416},
+    "conservative": {"news": 920, "event": 880, "periodic": 740},
     "compact": {"news": 256, "event": 288, "periodic": 224},
 }
 PREDICATE = re.compile(
     r"签订|签署|中标|订立|中选|交付|投产|扩产|减产|停产|复产|开工|投运|"
     r"收购|出售|划转|重组|增资|减资|回购|分红|派发|减持|增持|质押|解押|"
-    r"处罚|立案|调查|起诉|被诉|判决|裁定|仲裁|逾期|违约|偿还|被冻结|"
+    r"处罚|处以|罚款|责令|立案|调查|起诉|被诉|判决|裁定|仲裁|逾期|违约|偿还|冻结|担保|"
+    r"公开谴责|通报批评|监管警示|公开认定|出具.{0,30}(?:审计|保留|否定)意见|"
     r"退市|停牌|复牌|风险警示|撤销|终止|取消|减值|计提|核销|"
     r"调整|更正|修订|上修|下修|预计|预亏|扭亏|减少|增加|增长|下降|亏损|"
     r"实现|录得|达到|降至|升至|获批|批准|通过|决定|授信|发行|募集|"
-    r"达成|开发|许可|突破|获得|接获|收到|接到|完成|验收|供应|受理|确认|承诺|"
+    r"达成|开发|许可|突破|获得|接获|收到|接到|完成|验收|供应|受理|确认|承诺|拖欠|"
     r"(?:营业(?:总)?收入|净利(?:润)?|现金流净额)(?:同比|为|达)"
 )
 SUBJECT = re.compile(
@@ -33,7 +35,7 @@ OPERATING_SUBJECT = re.compile(r"收入|净利润|毛利率|净资产|现金流|
 QUANTITY = re.compile(r"(?<!\d)[+−-]?\d[\d,.]*(?:\s*[亿万千百]?[元股吨台人]|\s*[%％]|\s*个百分点)")
 MARKET_ONLY = re.compile(r"涨停|跌停|换手|成交额|股价|涨幅|跌幅|市盈率|市值|收盘|开盘|北向资金")
 CONTEXT = re.compile(
-    r"^(?:该[项目合同交易事项收购判决调整]|其中|上述|本次|原[公告预案合同]|"
+    r"^(?:该(?:项目|合同|交易|事项|收购|判决|调整|协议|处罚)|其中|上述|本次|原[公告预案合同]|"
     r"更正[前后]|修订[前后]|若|如[果未获尚]|待|尚[需待未]|但|同时仍|仍[需待未有]|"
     r"不[构成会涉及]|未[完成实施达到取得收到确认]|条件|风险提示)"
 )
@@ -45,15 +47,27 @@ CHROME = re.compile(
 )
 PROCEDURAL = re.compile(r"审议通过.{0,20}议案|通过.{0,15}年度报告")
 SENTENCE = re.compile(r"[^。！？]+[。！？]*")
-COMPARISON = re.compile(r"相较|相比|比较|与.{0,16}(?:相同|类似)|包括|例如|等多家|以及|、|均[报称有在已将获须需]")
-VERB_BRIDGE = re.compile(r"(?:公告|表示|称|披露|消息|记者获悉|方面|旗下|下属|全资子公司|董事会)")
+COMPARISON = re.compile(r"相较|相比|比较|与.{0,16}(?:相同|类似)|包括|例如|等多家")
+REFERENCE_ONLY = re.compile(r"(?:据|参照|参考|包括|例如|截至|来自|援引|相较于|相比于)\s*$")
+ANAPHORA = re.compile(r"^(?:该(?:上市公司|公司|集团|企业)|本公司|公司(?!债券)|其(?:在|已|将|仍|尚|未|拟|子公司|控股)|上述公司)")
+DEFINED_NAME = re.compile(r"[（(]以下简称[：: ]*?[“‘\"']?([\u3400-\u9fffA-Za-z0-9]{2,12})[”’\"']?[）)]")
+ROLE_LEAD = re.compile(r"(?:对|向|以|由|为|与|和|起诉|收购|被告(?:为)?|客户(?:为|是)|供应商(?:为|是)|担保对象(?:为|是))[^，,；。！？]{0,12}$")
+ROLE_ACTION = re.compile(r"立案|调查|处罚|罚款|处以|责令|起诉|被诉|判决|裁定|仲裁|冻结|公开谴责|通报批评|监管警示|"
+                         r"担保|欠款|拖欠|偿还|供应|采购|客户|供应商|收购|交易对手|签订|签署|订立")
+SHARED_ROLE = re.compile(r"^\s*(?:与|同|及|和|、)\s*$")
 UNSAFE_COLUMNS = re.compile(r"[\u3400-\u9fff] {3,}[\u3400-\u9fff]|\d {3,}[-+−]?\d")
 CLAUSE_END = re.compile(r"[。！？][”’」』）)]*$")
-METRIC_ROW = re.compile(r"^ *营业(?:总)?收入[ \t]*(?:[（(](?:万?元|人民币万?元)[）)])?[^\S\n]{2,}[-+−]?\d[^\n]*", re.M)
-METRIC_START = re.compile(r"本报告期|本季度|本期金额|年初至报告期末|单位\s*[:：]\s*(?:万?元|人民币)")
-PERIOD_COLUMNS = re.compile(r"本报告期|本季度|本期金额|年初至报告期末")
-MONEY_UNIT = re.compile(r"[（(](?:万?元|人民币万?元)[）)]|单位\s*[:：]\s*(?:万?元|人民币)")
+METRIC_ROW = re.compile(r"^\s*(?:营业(?:总)?收入|归属于.{0,24}(?:净利润|权益)|扣除.{0,24}净利润|"
+                        r"经营活动.{0,12}现金流|(?:总)?资产(?:总计|总额)?|负债(?:合计|总计|总额)?|"
+                        r"(?:加权平均)?净资产(?:收益率)?|[基本稀释]{2}每股收益|销售毛利率)"
+                        r"[^\d\n\f]{0,32}(?:[ \t]{2,}|\|)\s*[-−+]?\d[^\n\f]*$")
+PERIOD_COLUMNS = re.compile(r"本报告期|本季度|本期金额|本期发生额|年初至报告期末|本期末|本报告期末|本年末")
+MONEY_UNIT = re.compile(r"[（(](?:(?:人民币|美元|港币)?(?:亿|万|千)?元)[）)]|"
+                        r"单位\s*[:：]\s*(?:(?:亿|万|千)?元|人民币|美元|港币)")
 TABLE_NUMBER = re.compile(r"(?<![\d.])[-−+]?\d[\d,]*(?:\.\d+)?%?")
+CHINESE_WRAP = re.compile(r"(?<=[\u3400-\u9fff])\s*\n\s*(?=[\u3400-\u9fff])")
+DISCLOSED_OUTCOME = re.compile(r"(?:予以|采取|决定)[^。；]{0,28}(?:公开谴责|通报批评|监管警示|公开认定)|"
+                               r"(?:出具|发表)[^。；]{0,34}(?:无保留意见|保留意见|否定意见|无法表示意见)")
 
 
 def normal_literal(text):
@@ -63,6 +77,8 @@ def normal_literal(text):
 def substantive(text):
     if len(text) < 12 or CHROME.search(text):
         return False
+    if DISCLOSED_OUTCOME.search(text):
+        return True
     subject = SUBJECT.search(text)
     if MARKET_ONLY.search(text) and not OPERATING_SUBJECT.search(text) and not ECONOMIC.search(text):
         return False
@@ -72,83 +88,151 @@ def substantive(text):
                 and not (PROCEDURAL.search(text) and not QUANTITY.search(text)))
 
 
+def prose_text(literal):
+    return SPACE.sub(" ", CHINESE_WRAP.sub("", literal)).strip()
+
+
+def table_text(literal):
+    return "\n".join(re.sub(r"[ \t]{2,}|\t", " | ", line.strip())
+                     for line in re.split(r"[\n\f]", literal) if line.strip())
+
+
 def fragments(body, *, complete_prose):
-    for start, end, page, _ in evidence_spans(body):
+    for start, end, page, _ in evidence_spans(body, split_long=False):
         literal = body[start:end]
         parts = list(SENTENCE.finditer(literal))
         for i, part in enumerate(parts):
-            text = SPACE.sub(" ", part[0]).strip()
+            text = prose_text(part[0])
             if (complete_prose and not CLAUSE_END.search(text)) or len(UNSAFE_COLUMNS.findall(part[0])) >= 2:
                 continue
             has_context = CONTEXT.match(text)
-            if has_context and i and substantive(SPACE.sub(" ", parts[i - 1][0]).strip()):
+            if has_context and i and substantive(prose_text(parts[i - 1][0])):
                 continue
             if not substantive(text):
                 continue
             final = part.end()
             for following in parts[i + 1:i + 3]:
-                follow_text = SPACE.sub(" ", following[0]).strip()
+                follow_text = prose_text(following[0])
                 if ((complete_prose and not CLAUSE_END.search(follow_text)) or not CONTEXT.match(follow_text)
                         or UNSAFE_COLUMNS.search(following[0])):
                     break
                 final = following.end()
             yield (start + part.start(), start + final, page,
-                   SPACE.sub(" ", literal[part.start():final]).strip())
+                   prose_text(literal[part.start():final]))
 
 
 def periodic_table(body):
-    """Keep a reported metric with its printed currency and period headers when all are present."""
-    page_offset = 0
-    for page, literal in enumerate(body.split("\f")[:14], start=1):
-        for row in METRIC_ROW.finditer(literal):
-            prior = literal[max(row.start() - 540, 0):row.start()]
-            range_start = next((m.start() for m in METRIC_START.finditer(prior)), None)
-            if range_start is None:
-                continue
-            header = prior[range_start:]
-            if not PERIOD_COLUMNS.search(header) or not MONEY_UNIT.search(header + row[0]):
-                continue
-            if len(TABLE_NUMBER.findall(row[0])) < 2:
-                continue
-            start = row.start() - len(prior) + range_start
-            end = row.end()
-            # A line may contain a clean second metric in the same columns. Stop at any wrapped row.
-            next_row = re.match(r"\n\s*归属于(?:上市公司|母公司)[^\n]{0,26}净利润[^\n]*", literal[end:])
-            if next_row and len(TABLE_NUMBER.findall(next_row[0])) == len(TABLE_NUMBER.findall(row[0])):
-                end += next_row.end()
-            yield (page_offset + start, page_offset + end, page,
-                   SPACE.sub(" ", literal[start:end]).strip())
-            return
-        page_offset += len(literal) + 1
+    """Keep contiguous, interpretable rows and their printed column and currency context."""
+    header = None
+    start = end = 0
+    page = start_page = 1
+    for line in re.finditer(r"[^\n\f]+|\f", body):
+        literal = line[0]
+        if literal == "\f":
+            page += 1
+            continue
+        has_header = bool(PERIOD_COLUMNS.search(literal) and not METRIC_ROW.fullmatch(literal)
+                          and ("|" in literal or re.search(r"\s{2,}\S|上年同期|上期", literal)))
+        if has_header:
+            if end:
+                yield start, end, start_page, table_text(body[start:end])
+                end = 0
+            prefix = body[max(line.start() - 240, 0):line.start()]
+            units = list(MONEY_UNIT.finditer(prefix))
+            unit_line = max(prefix.rfind(separator, 0, units[-1].start()) for separator in ("\n", "\f")) + 1 if units else len(prefix)
+            header = (line.start() - len(prefix) + unit_line, line.end(), page)
+            continue
+        if header and METRIC_ROW.fullmatch(literal) and len(TABLE_NUMBER.findall(literal)) >= 2:
+            if not end:
+                start, header_end, start_page = header
+                if line.start() - header_end > 160 or not MONEY_UNIT.search(body[start:line.end()]):
+                    header = None
+                    continue
+            end = line.end()
+            continue
+        if end and re.match(r"^\s*(?:注\s*[:：]|说明\s*[:：])", literal):
+            end = line.end()
+        if end:
+            yield start, end, start_page, table_text(body[start:end])
+            end = 0
+            header = None
+        elif header and line.end() - header[1] > 160:
+            header = None
+    if end:
+        yield start, end, start_page, table_text(body[start:end])
 
 
-def news_actor(text, identity, day):
+def news_actors(text, identity, day, matches=None):
     text = unicodedata.normalize("NFKC", text)
-    matches = identity.mentions(text, day)
+    if matches is None:
+        matches = identity.mentions(text, day)
     if not matches:
-        return None
-    start, end, instrument, name = matches[0]
-    intro = text[:start]
-    if start > 30 or COMPARISON.search(intro) or PREDICATE.search(intro):
-        return None
-    tail = text[end:]
-    verb = PREDICATE.search(tail)
-    if not verb or verb.start() > 58 or COMPARISON.search(tail[:verb.start()]):
-        return None
-    if any(pos < end + verb.start() and other != instrument for pos, _, other, _ in matches[1:]):
-        return None
-    lead = tail[:verb.start()]
-    if len(lead) > 23 and not VERB_BRIDGE.search(lead):
-        return None
-    for pos, end_pos, other, _ in matches[1:]:
-        if other != instrument and re.search(r"[,，；。]", text[end + verb.start():pos]):
-            if PREDICATE.search(re.split(r"[,，；。]", text[end_pos:], maxsplit=1)[0]):
-                return None
-    # A later sentence independently asserting another issuer's action is no longer this actor's evidence.
-    suffix = text.split("。", 1)[-1] if "。" in text else ""
-    if suffix and any(other != instrument for _, _, other, _ in identity.mentions(suffix, day)):
-        return None
-    return instrument, name
+        return ()
+    actors = {}
+    for start, end, instrument, name in matches:
+        intro = re.split(r"[,，；。！？]", text[:start])[-1]
+        tail = text[end:]
+        lead = re.split(r"[。；！？]", tail, maxsplit=1)[0]
+        verb = PREDICATE.search(lead)
+        if COMPARISON.search(intro) or REFERENCE_ONLY.search(intro) or COMPARISON.match(lead):
+            continue
+        localized = re.split(r"[,，；。！？]", lead, maxsplit=1)[0]
+        role = ROLE_LEAD.search(intro) and ROLE_ACTION.search(intro + localized)
+        if not role and (not verb or PREDICATE.search(intro) or COMPARISON.search(lead[:verb.start()])):
+            continue
+        if verb:
+            competitors = [(pos, stop) for pos, stop, other, _ in matches
+                           if end <= pos < end + verb.start() and other != instrument]
+            if competitors and not (len(competitors) == 1 and SHARED_ROLE.fullmatch(text[end:competitors[0][0]])
+                                    and ROLE_ACTION.search(lead[verb.start():])):
+                continue
+        actors[instrument] = name
+    return tuple(actors.items())
+
+
+def news_units(body, span, identity, day):
+    start, end, page, text = span
+    matches = identity.mentions(unicodedata.normalize("NFKC", text), day)
+    if len({m[2] for m in matches}) <= 1:
+        yield span, news_actors(text, identity, day, matches), bool(matches)
+        return
+    literal = body[start:end]
+    # Separate independent clauses by explicitly named actor. Keep joint transaction clauses whole.
+    clauses = list(re.finditer(r"[^，,；]+[，,；]*", literal))
+    named = [(i, news_actors(prose_text(clause[0]), identity, day)) for i, clause in enumerate(clauses)
+             if substantive(prose_text(clause[0]))]
+    named = [(i, actors) for i, actors in named if actors]
+    if len({actor for _, actors in named for actor, _ in actors}) <= 1:
+        yield span, news_actors(text, identity, day, matches), True
+        return
+    for (i, actors), (following, _) in zip(named, named[1:] + [(len(clauses), ())], strict=True):
+        left = start + (0 if i == named[0][0] else clauses[i].start())
+        right = start + clauses[following - 1].end()
+        yield (left, right, page, prose_text(body[left:right])), actors, True
+
+
+def article_identity(identity, day, body):
+    definitions = {}
+    for match in DEFINED_NAME.finditer(body[:3_000]):
+        prefix = re.split(r"[。！？；\n]", body[max(0, match.start() - 55):match.start()])[-1]
+        named = {instrument: name for _, _, instrument, name in identity.mentions(prefix, day)}
+        if len(named) == 1:
+            actor, name = next(iter(named.items()))
+            alias = match[1]
+            if all(instrument == actor for _, _, instrument, _ in identity.mentions(alias, day)):
+                definitions.setdefault(alias, set()).add((actor, name))
+    aliases = {alias: next(iter(matches)) for alias, matches in definitions.items() if len(matches) == 1}
+    if not aliases:
+        return identity
+    pattern = re.compile("|".join(re.escape(alias) for alias in sorted(aliases, key=len, reverse=True)))
+
+    def mentions(text, when):
+        existing = identity.mentions(text, when)
+        explicit = [(m.start(), m.end(), *aliases[m[0]]) for m in pattern.finditer(text) if not any(
+            m.start() < end and start < m.end() for start, end, _, _ in existing)]
+        return sorted([*existing, *explicit])
+
+    return SimpleNamespace(mentions=mentions, name_at=identity.name_at)
 
 
 def company_facts(row, body, identity, day, relations):
@@ -160,25 +244,42 @@ def company_facts(row, body, identity, day, relations):
     issuer_link = [link for link in relations if link[0] == "instrument"]
     if row["kind"] == "announcement" and len(issuer_link) != 1:
         return {}
+    title = row.get("title", "")
+    if row["kind"] == "news":
+        identity = article_identity(identity, day, body)
+    title_actors = news_actors(title, identity, day) if row["kind"] == "news" else ()
+    if not title_actors and row["kind"] == "news" and "股份有限公司" in title:
+        title_actors = tuple({i: name for _, _, i, name in identity.mentions(title, day)}.items())
+    previous = title_actors if len(title_actors) == 1 else ()
+    previous_end = 0
     for span in fragments(body, complete_prose=row["kind"] == "announcement"):
         if row["kind"] == "announcement":
             instrument, name = issuer_link[0][1], row.get("publisher")
             # The original disclosure identifies its reporting issuer. Do not count an unrelated actor's news.
             if not name:
                 name = identity.name_at(instrument, day)
+            units = [(span, ((instrument, name),), True)]
         else:
-            actor = news_actor(span[-1], identity, day)
-            if not actor:
-                continue
-            instrument, name = actor
-        observed_names.setdefault(instrument, identity.name_at(instrument, day) or name or row.get("symbol") or "")
-        result[instrument].append(span)
+            units = news_units(body, span, identity, day)
+        for unit, actors, mentions in units:
+            if row["kind"] == "news":
+                if not actors and not mentions and unit[0] - previous_end <= 520 and (
+                    ANAPHORA.match(unit[-1]) or CONTEXT.match(unit[-1])
+                ):
+                    actors = previous
+                # A separately named company in a continuation cannot inherit the former actor.
+                if actors or mentions:
+                    previous = actors if len(actors) == 1 else ()
+                    previous_end = unit[1]
+            for instrument, name in actors:
+                observed_names.setdefault(instrument, identity.name_at(instrument, day) or name or row.get("symbol") or "")
+                result[instrument].append(unit)
     if row["kind"] == "announcement" and row["document_class"] == "periodic":
         instrument = issuer_link[0][1]
-        table = next(periodic_table(body), None)
-        if table:
+        tables = list(periodic_table(body))
+        if tables:
             observed_names.setdefault(instrument, identity.name_at(instrument, day) or row.get("publisher") or "")
-            result[instrument].insert(0, table)
+            result[instrument][:0] = tables
     return {(instrument, observed_names[instrument]): spans for instrument, spans in result.items()}
 
 
@@ -207,12 +308,10 @@ def pick_facts(row, spans, issuer, name, budget, profile):
         if key in seen:
             continue
         seen.add(key)
-        table = row["document_class"] == "periodic" and bool(
-            PERIOD_COLUMNS.search(text) and MONEY_UNIT.search(text)
-            and re.search(r"营业(?:总)?收入.{0,16}\d", text))
+        table = row["document_class"] == "periodic" and " | " in text and bool(PERIOD_COLUMNS.search(text))
         explicit = bool(QUANTITY.search(text))
         opening = number < 3 and span[0] < 3_500 and explicit
-        priority = (table, opening, bool(PROTECTION.search(text)), explicit, min(len(ECONOMIC.findall(text)), 3))
+        priority = (not table, bool(PROTECTION.search(text)), opening, explicit, min(len(ECONOMIC.findall(text)), 3))
         candidates.append((priority, span, key))
     # Only useful passages are tokenized, and batching bounding both work and memory keeps large PDFs cheap.
     ranked = sorted(candidates, key=lambda x: (x[0], -x[1][0]), reverse=True)[:96]
@@ -228,7 +327,7 @@ def pick_facts(row, spans, issuer, name, budget, profile):
         packed = heading + "\n" + "\n".join(span[-1] for span, _ in chosen)
         count = budget.count(packed)
         if count <= limit:
-            return packed, [dict(start=s[0], end=s[1], page=s[2]) for s, _ in chosen], count, [
+            return packed, [dict(start=s[0], end=s[1], page=s[2], rendered=s[-1]) for s, _ in chosen], count, [
                 key for _, key in chosen], len(candidates)
         chosen.pop()
     return "", [], 0, [], len(candidates)

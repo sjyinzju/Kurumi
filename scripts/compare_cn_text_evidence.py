@@ -233,20 +233,24 @@ def old_payload(plan):
                                     separators=(",", ":")).encode(), level=1)
 
 
-def benchmark(con, numeric, text, checkpoint, cache_dir):
-    import psutil
-    import torch
-
-    torch.set_num_threads(1)
-    process = psutil.Process()
+def benchmark_ids(con, numeric, text):
     view(con, "supervision", numeric / "reports/training_samples.parquet", "sample_id,local_trade_date,split")
     view(con, "idx_all", text / "sample_text_index/**/*.parquet")
-    ids = [r[0] for r in con.execute("""
+    return [r[0] for r in con.execute("""
         SELECT sample_id FROM idx_all i SEMI JOIN supervision s USING(sample_id,split,local_trade_date)
         QUALIFY row_number() OVER(PARTITION BY split,len(news_refs)>0,len(announcement_refs)>0,
             (news_tokens+announcement_tokens>=512) ORDER BY hash(i.sample_id,?))<=28
         ORDER BY local_trade_date,sample_id
     """, [SEED]).fetchall()]
+
+
+def benchmark(con, numeric, text, checkpoint, cache_dir, *, ids=None):
+    import psutil
+    import torch
+
+    torch.set_num_threads(1)
+    process = psutil.Process()
+    ids = benchmark_ids(con, numeric, text) if ids is None else ids
     loader = NumericTextDataset(numeric, text)
     encoder = KarpoNumericEncoder.from_checkpoint(checkpoint)
     sampling = [(ids[start:start + 32]) for start in range(0, len(ids), 32)]

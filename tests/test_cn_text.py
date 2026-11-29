@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 from kurumi.cn_text_corpus import Deduplicator, IdentityHistory, choose_spans, html_body, publication
-from kurumi.cn_text_facts import company_facts, fact_key, fragments, periodic_table, pick_facts, substantive
+from kurumi.cn_text_facts import company_facts, fact_key, fragments, periodic_table, pick_facts, substantive, table_text
 from kurumi.cn_text_index import Selector, model_evidence
 from kurumi.cn_text_sources import sha
 from kurumi.encoding_cache import EncodingCache
@@ -149,7 +149,16 @@ def test_full_report_metric_keeps_period_header_currency_and_source_offsets():
     start, end, page, text = next(periodic_table(raw))
     assert page == 2 and "本报告期" in text and "单位：元" in text and "上年同期" in text
     assert "16,021,448.11" in text and "33.14%" in text
-    assert text == " ".join(raw[start:end].split())
+    assert text == table_text(raw[start:end])
+    assert "2,003.00 | -232.03 | 不适用" in text
+
+
+def test_late_table_keeps_continued_page_rows_and_note():
+    raw = ("报告章节\f" * 16 + "单位：万元\n项目  本报告期  上年同期\n营业收入  42.0  35.0"
+           "\f归属于上市公司股东的净利润  -2.4  10.0\n注：上年同期已追溯调整。")
+    start, end, page, rendered = next(periodic_table(raw))
+    assert page == 17 and raw[start:end].count("\f") == 1
+    assert "-2.4 | 10.0" in rendered and "已追溯调整" in rendered
 
 
 def test_two_carriers_share_fact_key_without_collapsing_revision_or_units():
@@ -168,6 +177,12 @@ def test_truncated_pdf_clause_and_market_cap_lack_complete_evidence():
     assert not substantive("而市值最高的为大恒科技，停牌前也不超过45亿元。")
 
 
+def test_regulatory_and_audit_outcomes_with_no_amount_are_substantive():
+    assert substantive("上海证券交易所决定对甲方科技股份有限公司予以公开谴责，并记入诚信档案。")
+    assert substantive("会计师事务所对合并财务报表出具了带持续经营重大不确定性段落的无保留意见。")
+    assert not substantive("公司将根据交易所要求及时披露相关监管信息。")
+
+
 def test_evidence_cache_distinguishes_normalized_body_revisions(tmp_path):
     row = {"kind": "news", "document_class": "news", "publisher": "报纸", "provider": "paper",
            "title": "需求与供给", "published_raw": "2025-02-17", "raw_hash": "original-bytes"}
@@ -178,3 +193,85 @@ def test_evidence_cache_distinguishes_normalized_body_revisions(tmp_path):
     choices = [model_evidence(row, body, sha(body.encode()), identity, date(2025, 2, 17), links,
                               TestBudget(), tmp_path, "conservative", "fixed-rules") for body in bodies]
     assert "11%" in choices[0][0][2] and "12%" in choices[1][0][2]
+
+
+def test_news_late_subject_and_passive_role_keep_company_context():
+    actors = {"甲方科技": "first", "乙方电子": "second"}
+
+    def mentions(text, day):
+        return sorted((at, at + len(name), actor, name)
+                      for name, actor in actors.items() if (at := text.find(name)) >= 0)
+
+    identity = SimpleNamespace(mentions=mentions, name_at=lambda instrument, day: None)
+    row = {"kind": "news", "document_class": "news", "title": "甲方科技收到立案通知"}
+    raw = ("据当地监管部门在上周举行的关于行业信息披露规范的发布会上向媒体通报，"
+           "决定对甲方科技立案调查，并责令退还2亿元。\n\n"
+           "该公司尚未收到处罚决定书，相关调查仍未结束。\n\n"
+           "乙方电子签订新的销售合同，金额6000万元。")
+    results = company_facts(row, raw, identity, date(2025, 3, 11), ())
+    first = " ".join(part[-1] for part in results["first", "甲方科技"])
+    assert "退还2亿元" in first and "尚未收到处罚决定书" in first and "6000万元" not in first
+    assert "6000万元" in results["second", "乙方电子"][0][-1]
+
+
+def test_completed_pdf_receipt_reuses_verified_text_without_pdf(tmp_path, monkeypatch):
+    from kurumi.cn_text_sources import Capture
+    from kurumi import cn_text_store
+
+    body = "甲方科技股份有限公司正式披露重大合同。本次签订采购合同金额为人民币十二亿元，尚需客户审批。"
+    monkeypatch.setattr(cn_text_store, "extract_pdf", lambda payload, **kwargs: (body, "ok", {"pages": 1}))
+    capture = Capture(tmp_path / "capture")
+    saved = {"query_status": "ok", **capture.raw(b"%PDF-1.7\n", "pdf")}
+    assert saved["raw_ref"] is None and saved["raw_file_state"] == "not_retained"
+    assert not list(tmp_path.rglob("*.pdf"))
+    assert capture.reusable(saved)
+    assert capture.texts.read(saved["body_hash"]) == body
+
+
+def test_sample_budget_keeps_a_whole_small_fact_and_shared_facts_are_joint_only():
+    from kurumi.text_input import nonduplicate_news_parts, render_evidence
+
+    def document(key, text, when, keys, parts):
+        return dict(doc_version_id=key, kind="news", document_class="news", version_group=key,
+                    available_at=when, correction_or_progress=False, facts=len(keys), duplicate_group=key,
+                    input_text=text, input_tokens=len(text), evidence_keys=keys, input_heading="信息", input_parts=parts)
+
+    recent = document("new", "甲" * 850, 2, ["already"], ["甲" * 850])
+    older = document("old", "信息\n" + "乙" * 400 + "\n未获批准。", 1, ["large", "condition"], ["乙" * 400, "未获批准。"])
+    selector = Selector([recent, older], TestBudget(), "fixture")
+    refs, pieces, tokens = selector.select("news", ("new", "old"), ())
+    assert refs == ("new", "old") and pieces == ((), (1,)) and tokens <= 1024
+    assert render_evidence(older, pieces[1]) == "信息\n未获批准。"
+    assert nonduplicate_news_parts(older, pieces[1], {"condition"}) is None
+
+
+def test_index_rebuild_reuses_only_an_unchanged_month(tmp_path):
+    import duckdb
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from kurumi.cn_text_index import index_samples
+    from kurumi.cn_text_sources import write_json
+
+    anchor = tmp_path / "numeric"
+    (anchor / "samples").mkdir(parents=True)
+    days = (date(2025, 1, 7), date(2025, 2, 7))
+    stamps = [datetime(d.year, d.month, d.day, 15, 59, 59, tzinfo=UTC) for d in days]
+    pq.write_table(pa.table(dict(sample_id=[f"CN|I|{d}" for d in days], local_trade_date=days, asof_utc=stamps,
+        instrument_id=["I"] * 2, issuer_id=["issuer"] * 2, split=["test"] * 2,
+        classification_version=["SW"] * 2, industry_code_asof=["TECH"] * 2)), anchor / "samples/part.parquet")
+    recent = dict(doc_version_id="2025:latest", published_local_day=days[1], available_at=stamps[1], kind="news",
+                  document_class="news", version_group="latest", duplicate_group="latest", facts=1,
+                  correction_or_progress=False, input_text="当日新事实。", input_tokens=7,
+                  relations=[("issuer", "issuer", "direct", "test")])
+    old, new = tmp_path / "prior", tmp_path / "current"
+    with duckdb.connect() as con:
+        _, receipts, reused = index_samples(con, anchor, old, Selector([], TestBudget(), "first"), [], days, None, "same")
+    assert reused == 0
+    write_json(old / "manifest.json", {"month_receipts": receipts})
+    with duckdb.connect() as con:
+        _, changed, reused = index_samples(con, anchor, new, Selector([recent], TestBudget(), "second"), [], days, old, "same")
+    assert reused == 1 and changed["2025-01"]["sha256"] == receipts["2025-01"]["sha256"]
+    assert changed["2025-01"]["dependencies"] == receipts["2025-01"]["dependencies"]
+    february = pq.ParquetFile(new / "sample_text_index/month=2025-02/part.parquet").read().to_pylist()
+    assert february[0]["news_refs"] == ["2025:latest"]

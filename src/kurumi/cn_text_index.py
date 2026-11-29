@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 import re
+import shutil
 import tempfile
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
@@ -41,15 +43,16 @@ from .cn_text_corpus import (
 )
 from .cn_text_facts import EVIDENCE_VERSION, LIMITS, company_facts, pick_facts
 from .cn_text_sources import Capture, atomic, file_hash, read_json, record_key, sha, write_json
+from .cn_text_store import TextStore
 from .karpo_numeric import KARPO_CODE_REVISION, KARPO_MODEL_REVISION
-from .text_input import BUDGET, TRAIN_CONDITIONS, section_text
+from .text_input import BUDGET, TRAIN_CONDITIONS, render_evidence, section_text
 
 ANCHOR = "cn-612cc6625177eb8619e452f4f1de659a6177c0c449deb0c721c38b6f020172e3"
 NUMERIC_MANIFEST_HASH = "b5dedb67575a45fa2203a7bac4f11ad785c1e271c187cceb1eaba8f043336637"
 TRAINING_MANIFEST_HASH = "5e2052486bd1cef072135aa26f4e23ae017616ee613be4e41184d9aec2b80b5f"
 SUM_BYTES = 4_137_510_674
 SPLIT_COUNTS = {"train": 7_209_690, "validation": 608_311, "calibration": 651_003, "test": 1_891_977}
-INDEX_VERSION = "cn-text-index.v3"
+INDEX_VERSION = "cn-text-index.v4"
 LOOKBACK = {"company_news": 7, "background_news": 3, "event": 30, "periodic": 180}
 VERSION_RULE = "release-date-or-exact-original.v1"
 EVENT_UPDATE = re.compile(r"(?:的)?(进展|终止|取消|更正|修正|修订|补充|澄清)(?:的)?(?:公告|说明)?$")
@@ -67,16 +70,22 @@ DOCUMENTS = pa.schema([
     ("provider_time", pa.string()), ("published_at", UTC_TS), ("available_at", UTC_TS),
     ("published_local_day", pa.date32()), ("retrieved_at", UTC_TS), ("time_precision", pa.string()),
     ("time_zone", pa.string()), ("time_evidence", pa.string()), ("raw_ref", pa.string()),
-    ("raw_hash", pa.string()), ("index_ref", pa.string()), ("index_hash", pa.string()),
+    ("raw_hash", pa.string()), ("raw_file_state", pa.string()), ("index_ref", pa.string()), ("index_hash", pa.string()),
     ("body_text", pa.large_string()), ("body_owner_ref", pa.string()), ("body_hash", pa.string()),
     ("parse_status", pa.string()), ("parser", pa.string()), ("relation_status", pa.string()),
     ("document_class", pa.string()), ("version_group", pa.string()), ("supersedes_ref", pa.string()),
     ("event_thread", pa.string()), ("related_prior_event", pa.string()),
     ("duplicate_group", pa.string()), ("duplicate_method", pa.string()),
     ("input_spans", SPANS), ("input_text", pa.string()), ("input_tokens", pa.int32()),
+    ("input_heading", pa.string()), ("input_parts", pa.list_(pa.string())),
     ("raw_tokens_measured", pa.int32()), ("body_fact_markers", pa.int32()), ("kept_fact_markers", pa.int32()),
     ("correction_or_progress", pa.bool_()), ("processing_version", pa.string()),
 ])
+GAPS = pa.schema([DOCUMENTS.field(name) for name in (
+    "doc_id", "doc_version_id", "kind", "directory_member", "in_round_capture", "provider", "publisher",
+    "source_doc_id", "source_url", "title", "published_raw", "published_local_day", "source_symbol",
+    "source_exchange", "source_org_id", "retrieved_at", "raw_hash", "raw_file_state", "parse_status", "index_ref",
+)] + [("failure_reason", pa.string())])
 ENTITIES = pa.schema([
     ("doc_version_id", pa.string()), ("entity_type", pa.string()), ("entity_id", pa.string()),
     ("relation_type", pa.string()), ("match_method", pa.string()), ("identity_version", pa.string()),
@@ -91,9 +100,11 @@ COVERAGE = pa.schema([
     ("first_publication", pa.date32()), ("last_publication", pa.date32()),
 ])
 REFS = pa.list_(pa.string())
+PARTS = pa.list_(pa.list_(pa.int16()))
 CHOICES = pa.schema([
     ("sample_id", pa.string()), ("local_trade_date", pa.date32()), ("asof_utc", UTC_TS),
     ("industry_key", pa.string()), ("news_refs", REFS), ("announcement_refs", REFS),
+    ("news_parts", PARTS), ("announcement_parts", PARTS),
     ("news_tokens", pa.int16()), ("announcement_tokens", pa.int16()), ("selection_hash", pa.string()),
 ])
 
@@ -155,6 +166,15 @@ def directory_scope(path, scope, capture, news_start):
 
 def collected_rows(scopes, capture, project, external, news_start):
     rows = {}
+    claims = {root: {p.name for p in (root / "bodies").glob("*/*.json")}
+              for root in filter(None, (capture.prior, capture.root))}
+
+    @lru_cache(maxsize=131_072)
+    def claim_for(root, provider, name):
+        if name in claims[root]:
+            return rooted(root, read_json(root / "bodies" / provider / name))
+        return None
+
     for path, scope, _ in scopes:
         root = path.parents[2]
         round_capture = root == capture.root
@@ -165,13 +185,10 @@ def collected_rows(scopes, capture, project, external, news_start):
             previous = rows.get(key, {})
             row["directory_member"] = directory or previous.get("directory_member", False)
             row["in_round_capture"] = round_capture or previous.get("in_round_capture", False)
-            claim = root / "bodies" / row["provider"] / (record_key(row) + ".json")
-            row["_body_receipt"] = None
-            if claim.is_file():
-                original = rooted(root, read_json(claim))
-                row["_body_receipt"] = original
-                if original["query_status"] == "ok":
-                    row.update({k: original[k] for k in ("raw_ref", "raw_hash", "retrieved_at")})
+            original = claim_for(root, row["provider"], record_key(row) + ".json")
+            row["_body_receipt"] = original
+            if original and original["query_status"] == "ok":
+                row.update({k: original.get(k) for k in ("raw_ref", "raw_hash", "retrieved_at")})
             if previous.get("raw_hash") and not row.get("raw_hash"):
                 rows[key] = previous | {k: row[k] for k in ("directory_member", "in_round_capture")}
             elif previous.get("raw_hash") and row["raw_hash"] != previous["raw_hash"]:
@@ -197,22 +214,41 @@ def collected_rows(scopes, capture, project, external, news_start):
     return list(rows.values())
 
 
-def _parse_job(row, root, cache, prior_cache):
-    return initial_document(row, Capture(root), {}, cache, prior_cache)
-
-
-def parsed_rows(rows, capture, known, cache, prior_cache, workers):
-    if workers == 1:
-        for row in rows:
-            yield initial_document(row, capture, known, cache, prior_cache)
-        return
-    with ProcessPoolExecutor(max_workers=workers) as pool:
-        source = iter(rows)
-        while group := list(islice(source, 32)):
-            futures = [pool.submit(_parse_job, row, capture.root, cache, prior_cache)
-                       if row.get("raw_hash") not in known and row.get("raw_hash") else None for row in group]
-            for row, future in zip(group, futures, strict=True):
-                yield future.result() if future else initial_document(row, capture, known, cache, prior_cache)
+def prior_release_only(con, previous, rows, capture):
+    if previous is None:
+        return []
+    existing = {(source_key(row), row.get("raw_hash")) for row in rows if row.get("raw_hash")}
+    previous_glob = glob_table(previous, "documents")
+    records = con.execute("""
+        SELECT doc_version_id,body_owner_ref,body_hash,raw_ref,raw_hash,provider,publisher,kind,title,
+               source_doc_id,source_url,published_raw,time_evidence,time_precision,
+               source_symbol AS symbol,source_org_id AS org_id,source_exchange AS exchange,
+               source_section AS section,index_ref,index_hash,retrieved_at,directory_member,in_round_capture
+        FROM read_parquet(?,hive_partitioning=false) WHERE doc_version_id=original_version_id AND parse_status='ok'
+    """, [previous_glob]).to_arrow_table().to_pylist()
+    missing = [row for row in records if row["raw_hash"] and (source_key(row), row["raw_hash"]) not in existing]
+    if not missing:
+        return []
+    legacy = [row for row in missing if not capture.texts.original(row["raw_hash"])]
+    refs = {row["body_owner_ref"] for row in legacy}
+    if refs:
+        body_rows = dict(con.execute("""
+            SELECT doc_version_id,body_text FROM read_parquet(?,hive_partitioning=false)
+            WHERE doc_version_id IN (SELECT unnest(?))
+        """, [previous_glob, sorted(refs)]).fetchall())
+        previous_manifest = read_json(previous / "manifest.json")
+        for row in legacy:
+            digest = row["raw_hash"]
+            body = (TextStore(previous / previous_manifest["body_store"]).read(row["body_hash"])
+                    if previous_manifest.get("body_store") else body_rows[row["body_owner_ref"]])
+            if not body or sha(body.encode()) != row["body_hash"]:
+                raise ValueError(f"Previously verified body changed for {row['doc_version_id']}")
+            write_json(capture.texts.original_path(digest), dict(raw_hash=digest, raw_file_state="historical_receipt",
+                       parser="verified_release_body", parse_status="ok", body_hash=capture.texts.put(body)))
+    for row in missing:
+        retrieved = row.get("retrieved_at")
+        row["retrieved_at"] = retrieved.isoformat() if retrieved else None
+    return missing
 
 
 class PartitionWriter:
@@ -282,10 +318,58 @@ def event_family(title, issuer):
     return sha(f"{issuer}|{subject}".encode())[:32] if len(subject) >= 8 else None
 
 
+def prepare_document(row, capture, known, cache, prior_cache, identity, budget, profile, rule_hash):
+    row = initial_document(row, capture, known, cache, prior_cache)
+    body = row.pop("body")
+    status = row["parse_status"]
+    day, _, available, _ = publication(row.get("published_raw"))
+    if row["kind"] == "news" and row["provider"] != "NBS" and ANN_STYLE.search(body[:220]) and "特此公告" in body:
+        row["kind"] = "announcement"
+    relations = identity.associate(row, body, day) if status == "ok" else []
+    row["document_class"] = document_class(row)
+    body_hash = capture.texts.put(body) if status in {"ok", "partial"} else None
+    choices = model_evidence(row, body, body_hash, identity, day, relations, budget, cache, profile, rule_hash) if (
+        status == "ok" and available
+    ) else []
+    return row, body_hash, len(body), body if len(body) <= 8_000 else "", relations, choices
+
+
+def worker_setup(root, texts, cache, prior_cache, identity, checkpoint, profile, rule_hash):
+    global evidence_worker_args
+    evidence_worker_args = (Capture(root, text_store=texts), cache, prior_cache, identity,
+                            NativeBudget(checkpoint), profile, rule_hash)
+
+
+def evidence_job(task):
+    row, known = task
+    capture, cache, prior_cache, identity, budget, profile, rule_hash = evidence_worker_args
+    return prepare_document(row, capture, known, cache, prior_cache, identity, budget, profile, rule_hash)
+
+
+def prepared_rows(rows, capture, known, cache, prior_cache, workers, identity, budget, checkpoint, profile, rule_hash):
+    if workers == 1:
+        for row in rows:
+            yield prepare_document(row, capture, known, cache, prior_cache, identity, budget, profile, rule_hash)
+        return
+    initializer = (capture.root, capture.texts.root, cache, prior_cache, identity, checkpoint, profile, rule_hash)
+    with ProcessPoolExecutor(max_workers=workers, initializer=worker_setup, initargs=initializer) as pool:
+        source = iter(rows)
+        while group := list(islice(source, 256)):
+            futures = {}
+            for idx, row in enumerate(group):
+                digest = row.get("raw_hash")
+                if digest:
+                    futures[idx] = pool.submit(evidence_job, (row, {digest: known[digest]} if digest in known else {}))
+            for idx, row in enumerate(group):
+                yield futures[idx].result() if idx in futures else prepare_document(
+                    row, capture, known, cache, prior_cache, identity, budget, profile, rule_hash)
+
+
 def normalize(con, numeric, capture, scopes, project, external, known, budget, cache, output,
-              start, end, workers, prior_cache, profile, rule_hash, news_start):
+              start, end, workers, prior_cache, profile, rule_hash, news_start, checkpoint, previous):
     identity = IdentityHistory(con, numeric)
     rows = collected_rows(scopes, capture, project, external, news_start)
+    rows.extend(prior_release_only(con, previous, rows, capture))
     scoped = []
     for row in rows:
         day = publication(row.get("published_raw"))[0]
@@ -303,34 +387,32 @@ def normalize(con, numeric, capture, scopes, project, external, known, budget, c
     events = Counter()
     files = PartitionWriter(output / "documents", DOCUMENTS)
     entities = PartitionWriter(output / "document_entities", ENTITIES)
+    gaps = PartitionWriter(output / "gaps", GAPS)
     known_versions = set()
     seen_publication = defaultdict(set)
     prior_versions = {}
     prior_events = {}
     for row in scoped:
         if row.get("raw_hash"):
-            seen_publication[(source_key(row), publication(row.get("published_raw"))[0])].add(row["raw_hash"])
+            seen_publication[(source_key(row), row.get("published_raw"))].add(row["raw_hash"])
     scoped.sort(key=lambda row: (publication(row.get("published_raw"))[2] or datetime.max.replace(tzinfo=LOCAL),
                                  row["provider"], row["source_doc_id"] or ""))
     try:
         parseable = [row for row in scoped if not row.get("pre_listing")]
-        skipped = (row | {"body": "", "parse_status": "outside_anchored_listing", "parser": None}
+        skipped = ((row | {"parse_status": "outside_anchored_listing", "parser": None,
+                           "document_class": document_class(row)}, None, 0, "", [], [])
                    for row in scoped if row.get("pre_listing"))
-        parsed = parsed_rows(parseable, capture, known, cache, prior_cache, workers)
-        for number, row in enumerate(chain(parsed, skipped), start=1):
+        parsed = prepared_rows(parseable, capture, known, cache, prior_cache, workers, identity, budget, checkpoint,
+                               profile, rule_hash)
+        for number, (row, body_hash, chars, snippet, relations, choices) in enumerate(chain(parsed, skipped), start=1):
             day, released, available, precision = publication(row.get("published_raw"))
             if day and not start <= day <= end:
                 events["outside_publication_range"] += 1
                 states[source_key(row)] = ("outside_publication_range", day)
                 continue
-            if len(seen_publication[(source_key(row), publication(row.get("published_raw"))[0])]) > 1:
+            if len(seen_publication[(source_key(row), row.get("published_raw"))]) > 1:
                 available, precision = None, "conflicting_originals"
-            body = row.pop("body")
-            if (row["kind"] == "news" and row["provider"] != "NBS"
-                    and ANN_STYLE.search(body[:220]) and "特此公告" in body):
-                row["kind"] = "announcement"
-            relations = identity.associate(row, body, day) if row["parse_status"] == "ok" else []
-            body_hash = sha(body.encode()) if body else None
+                choices = []
             native_id = row["source_doc_id"] or row["source_url"] or record_key(row)
             doc_id = "doc-" + sha(json.dumps([row["provider"], native_id]).encode())[:32]
             version = f"{day.year if day else 0}:" + sha(json.dumps(
@@ -338,10 +420,9 @@ def normalize(con, numeric, capture, scopes, project, external, known, budget, c
             if version in known_versions:
                 continue
             known_versions.add(version)
-            body_owner = owners.setdefault(body_hash, version) if body else None
+            body_owner = owners.setdefault(body_hash, version) if body_hash else None
             status = row["parse_status"]
             version_group = doc_id
-            row["document_class"] = document_class(row)
             issuer = next((link[1] for link in relations if link[0] == "issuer"), None)
             if issuer and row["document_class"] == "periodic":
                 period = re.search(r"(20\d{2})\s*年\s*(年度|半年度|第一季度|第三季度|中期|[一三]季)", row["title"])
@@ -360,13 +441,15 @@ def normalize(con, numeric, capture, scopes, project, external, known, budget, c
             ) else None
             if thread and available and status == "ok":
                 prior_events[thread] = (version, available, doc_id)
-            duplicate_group, duplicate_method = duplicates.group(version, row["kind"], row["title"], body, relations, day)
-            choices = []
-            if status == "ok" and available:
-                choices = model_evidence(row, body, body_hash, identity, day, relations, budget, cache, profile, rule_hash)
+            duplicate_group, duplicate_method = duplicates.group(version, row["kind"], row["title"], snippet, relations, day)
+            if body_hash and not snippet:
+                duplicate_group = f"{row['kind']}:{body_hash}"
             events[f"parse.{status}"] += 1
-            events["body_input_chars"] += len(body)
-            events["body_storage_chars"] += len(body) if body_owner == version else 0
+            events["body_input_chars"] += chars
+            events["body_storage_chars"] += chars if body_owner == version else 0
+            events["stage.valid_fulltext"] += status == "ok"
+            events["stage.source_association"] += status == "ok" and bool(relations)
+            events["stage.trusted_time"] += status == "ok" and bool(available)
             if duplicate_method:
                 events[f"duplicate.{duplicate_method}"] += 1
             states[source_key(row)] = (status, day)
@@ -375,6 +458,8 @@ def normalize(con, numeric, capture, scopes, project, external, known, budget, c
                 source_symbol=row.get("symbol"), source_org_id=str(row["org_id"]) if row.get("org_id") else None,
                 source_exchange=row.get("exchange"), source_section=row.get("section"),
                 available_at=available, time_precision=precision, time_zone="Asia/Shanghai", parse_status=status,
+                raw_ref=None if row.get("raw_file_state") in {"deleted", "not_retained"} else row.get("raw_ref"),
+                raw_file_state=row.get("raw_file_state") or ("read_only_source" if row.get("raw_ref") else None),
                 retrieved_at=datetime.fromisoformat(row["retrieved_at"]) if row.get("retrieved_at") else None,
                 body_owner_ref=body_owner, body_hash=body_hash, duplicate_group=duplicate_group,
                 duplicate_method=duplicate_method, version_group=version_group, supersedes_ref=supersedes,
@@ -382,14 +467,24 @@ def normalize(con, numeric, capture, scopes, project, external, known, budget, c
                 processing_version=EVIDENCE_VERSION,
                 correction_or_progress=bool(CORRECTION.search(row["title"]) or "进展" in row["title"]),
             )
+            if number % 10_000 == 0:
+                print(f"Normalized {number:,}/{len(scoped):,}", flush=True)
+            if not body_hash:
+                receipt = row.get("_body_receipt") or {}
+                gaps.write(day.year if day else 0, origin | dict(doc_version_id=version,
+                    failure_reason=row.get("failure_reason") or receipt.get("failure_reason") or status))
+                continue
             for index, choice in enumerate(choices or [(None, [], "", [], None, 0, 0, 0, [])]):
                 actor, links, selected, spans, measured, tokens, n_facts, n_kept, keys = choice
                 ref = version if index == 0 else f"{day.year}:" + sha(f"{version}|{actor}".encode())[:32]
                 resolution = ("issuer_fact" if actor else "background") if selected else (
                     "no_attributed_fact" if relations else "unresolved")
+                parts = [span["rendered"] for span in spans] if keys else []
+                heading = selected.removesuffix("\n" + "\n".join(parts)) if parts else None
                 out = origin | dict(
                     doc_version_id=ref, evidence_issuer_id=actor, evidence_keys=keys, relation_status=resolution,
-                    body_text=body if ref == body_owner else None, input_spans=spans, input_text=selected or None,
+                    body_text=None, input_spans=spans, input_text=selected or None, input_parts=parts,
+                    input_heading=heading,
                     input_tokens=tokens, raw_tokens_measured=measured, body_fact_markers=n_facts, kept_fact_markers=n_kept,
                 )
                 files.write(day.year if day else 0, out)
@@ -399,13 +494,15 @@ def normalize(con, numeric, capture, scopes, project, external, known, budget, c
                 if selected:
                     summaries.append({k: out[k] for k in ("doc_version_id", "kind", "published_local_day", "available_at",
                         "document_class", "duplicate_group", "version_group", "input_text", "input_tokens",
-                        "correction_or_progress", "evidence_keys")} | {"relations": links, "facts": n_kept})
+                        "correction_or_progress", "evidence_keys", "input_parts", "input_heading")}
+                        | {"relations": links, "facts": n_kept})
+                events["stage.candidate_facts"] += n_facts if actor else 0
+                events["stage.document_kept_facts"] += n_kept if actor else 0
                 events[f"association.{resolution}"] += 1
-            if number % 500 == 0:
-                print(f"Normalized {number:,}/{len(scoped):,}", flush=True)
     finally:
         files.close()
         entities.close()
+        gaps.close()
     return summaries, states, dict(events)
 
 
@@ -476,6 +573,7 @@ class Selector:
                 families[group] = doc
         ranked = sorted(families.values(), key=lambda d: (d["doc_version_id"] in direct, *self._priority(d)), reverse=True)
         chosen = []
+        excerpt_lists = []
         blocks = []
         groups = set()
         seen_facts = set()
@@ -484,37 +582,49 @@ class Selector:
         tokens = 0
         for doc in ranked:
             key = doc["doc_version_id"]
-            if doc["duplicate_group"] in groups or (doc["document_class"] == "periodic" and periodic):
+            keys = doc.get("evidence_keys") or ()
+            if (not keys and doc["duplicate_group"] in groups) or (doc["document_class"] == "periodic" and periodic):
                 continue
-            facts = set(doc.get("evidence_keys", ()))
-            if facts and facts <= seen_facts:
+            wanted = tuple(i for i, item in enumerate(keys) if item not in seen_facts)
+            if keys and not wanted:
                 continue
             is_background = key not in direct
             if is_background and backgrounds == 1:
                 continue
-            if tokens + doc["input_tokens"] > BUDGET + 8:
-                continue
-            cost = self.budget.count(section_text(modality, [*blocks, doc["input_text"]]))
+            subset = () if len(wanted) == len(keys) else wanted
+            block = render_evidence(doc, subset)
+            cost = self.budget.count(section_text(modality, [*blocks, block]))
             if cost > BUDGET:
-                continue
+                fitted = []
+                for i in wanted:
+                    candidate = render_evidence(doc, [*fitted, i])
+                    size = self.budget.count(section_text(modality, [*blocks, candidate]))
+                    if size <= BUDGET:
+                        fitted.append(i)
+                        block, cost = candidate, size
+                if not fitted:
+                    continue
+                subset = tuple(fitted)
             chosen.append(key)
-            blocks.append(doc["input_text"])
+            excerpt_lists.append(subset)
+            blocks.append(block)
             groups.add(doc["duplicate_group"])
-            seen_facts.update(facts)
+            seen_facts.update(keys[i] for i in (subset or range(len(keys))))
             periodic |= doc["document_class"] == "periodic"
             backgrounds += is_background
             tokens = cost
-        return tuple(chosen), tokens
+        return tuple(chosen), tuple(excerpt_lists), tokens
 
     @lru_cache(maxsize=16384)
     def choice(self, direct, background):
-        news, n = self.select("news", direct, background)
-        announcements, a = self.select("announcement", direct, ())
-        selection = sha(json.dumps([self.version, news, announcements, n, a], separators=(",", ":")).encode())
-        return news, announcements, n, a, selection
+        news, news_parts, n = self.select("news", direct, background)
+        announcements, announcement_parts, a = self.select("announcement", direct, ())
+        selection = sha(json.dumps([news, news_parts, n, announcements, announcement_parts, a],
+                                   separators=(",", ":")).encode())
+        return news, announcements, n, a, selection, news_parts, announcement_parts
 
 
-def index_samples(con, numeric, output, selector, coverage, sample_range):
+def index_samples(con, numeric, output, selector, coverage, sample_range, previous, index_seed):
     root = output / "sample_text_index"
     sample_glob = glob_table(numeric, "samples").replace("'", "''")
     start, end = sample_range
@@ -544,8 +654,35 @@ def index_samples(con, numeric, output, selector, coverage, sample_range):
                             if k not in ("sample_id", "asof_utc")] +
                            [("news_complete", pa.bool_()), ("announcement_complete", pa.bool_())])
     counts = Counter()
+    month_receipts = {}
+    reused = 0
+    doc_digests = {ref: sha(json.dumps([d["input_text"], d.get("input_parts"), d.get("evidence_keys"),
+                                      d["duplicate_group"], d["version_group"], d["correction_or_progress"],
+                                      d["available_at"].isoformat(), d["kind"], d["document_class"],
+                                      d["published_local_day"].isoformat()], ensure_ascii=False).encode())
+                   for ref, d in selector.docs.items()}
+    prior_months = read_json(previous / "manifest.json").get("month_receipts", {}) if previous else {}
     for month, dates in months.items():
         lo, hi = dates[0][0], dates[-1][0]
+        part = root / f"month={month}" / "part.parquet"
+        part.parent.mkdir(parents=True, exist_ok=True)
+        calendar = [sorted((k, sorted({doc_digests[r] + r for r in refs}))
+                           for k, refs in selector.calendar[when].items()) for when in dates]
+        fingerprint = sha(json.dumps([index_seed, str(lo), str(hi), calendar, guarantees], default=str).encode())
+        old = prior_months.get(month)
+        if old and old["dependencies"] == fingerprint:
+            existing = previous / part.relative_to(output)
+            if file_hash(existing) != old["sha256"]:
+                raise ValueError(f"Previously verified text index was modified: {month}")
+            try:
+                os.link(existing, part)
+            except OSError:
+                shutil.copyfile(existing, part)
+            month_receipts[month] = old
+            for split, news, ann, n in old["status_counts"]:
+                counts[(split, news, ann)] += n
+            reused += 1
+            continue
         profiles = []
         active = []
         for d, cutoff in dates:
@@ -557,8 +694,9 @@ def index_samples(con, numeric, output, selector, coverage, sample_range):
             ]
             for key in [None] + sorted(entity for kind, entity in bucket if kind == "industry"):
                 bg = tuple(sorted(set(market) | set(bucket.get(("industry", key), ()))))
-                news, ann, nt, at, digest = selector.choice((), bg)
+                news, ann, nt, at, digest, news_parts, announcement_parts = selector.choice((), bg)
                 profiles.append(dict(local_trade_date=d, industry_key=key, news_refs=news, announcement_refs=ann,
+                    news_parts=news_parts, announcement_parts=announcement_parts,
                     news_tokens=nt, announcement_tokens=at, selection_hash=digest,
                     news_complete=guaranteed[0], announcement_complete=guaranteed[1]))
             active += [(d, kind, entity) for kind, entity in bucket if kind in ("instrument", "issuer")]
@@ -583,9 +721,10 @@ def index_samples(con, numeric, output, selector, coverage, sample_range):
                                    | set(bucket.get(("issuer", row["issuer_id"]), ()))))
             background = tuple(sorted(set(bucket.get(("market", "CN"), ()))
                                       | set(bucket.get(("industry", industry), ()))))
-            news, ann, nt, at, digest = selector.choice(company, background)
+            news, ann, nt, at, digest, news_parts, announcement_parts = selector.choice(company, background)
             direct.append(dict(sample_id=row["sample_id"], local_trade_date=d, asof_utc=cutoff,
-                news_refs=news, announcement_refs=ann, news_tokens=nt, announcement_tokens=at, selection_hash=digest))
+                news_refs=news, announcement_refs=ann, news_parts=news_parts, announcement_parts=announcement_parts,
+                news_tokens=nt, announcement_tokens=at, selection_hash=digest))
         con.register("direct_text", pa.Table.from_pylist(direct, CHOICES))
         con.execute("""
             CREATE OR REPLACE TEMP TABLE text_month AS
@@ -593,6 +732,8 @@ def index_samples(con, numeric, output, selector, coverage, sample_range):
                 SELECT s.sample_id, s.local_trade_date, s.asof_utc, s.instrument_id, s.issuer_id, s.industry_key, s.split,
                     coalesce(d.news_refs, i.news_refs, m.news_refs) AS news_refs,
                     coalesce(d.announcement_refs, i.announcement_refs, m.announcement_refs) AS announcement_refs,
+                    coalesce(d.news_parts, i.news_parts, m.news_parts) AS news_parts,
+                    coalesce(d.announcement_parts, i.announcement_parts, m.announcement_parts) AS announcement_parts,
                     coalesce(d.news_tokens, i.news_tokens, m.news_tokens) AS news_tokens,
                     coalesce(d.announcement_tokens, i.announcement_tokens, m.announcement_tokens) AS announcement_tokens,
                     coalesce(d.selection_hash, i.selection_hash, m.selection_hash) AS selection_hash,
@@ -610,30 +751,32 @@ def index_samples(con, numeric, output, selector, coverage, sample_range):
                      ELSE IF(announcement_complete,'empty','unavailable') END AS announcement_status
                 FROM joined
         """, [lo, hi])
-        part = root / f"month={month}" / "part.parquet"
-        part.parent.mkdir(parents=True, exist_ok=True)
         target = part.as_posix().replace("'", "''")
         con.execute(f"""
-            COPY (SELECT *, ? AS text_version FROM text_month ORDER BY local_trade_date, sample_id)
+            COPY (SELECT * FROM text_month ORDER BY local_trade_date, sample_id)
             TO '{target}' (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 16384)
-        """, [selector.version])
-        for split, news, ann, n in con.execute(
+        """)
+        monthly = con.execute(
             "SELECT split,news_status,announcement_status,count(*) FROM text_month GROUP BY ALL"
-        ).fetchall():
+        ).fetchall()
+        month_receipts[month] = dict(dependencies=fingerprint, status_counts=monthly, sha256=file_hash(part))
+        for split, news, ann, n in monthly:
             counts[(split, news, ann)] += n
         con.unregister("active")
         con.unregister("text_profiles")
         con.unregister("direct_text")
         if month.endswith(("-03", "-06", "-09", "-12")):
             print(f"Indexed through {month}", flush=True)
-    return [{"split": k[0], "news_status": k[1], "announcement_status": k[2], "samples": n}
-            for k, n in sorted(counts.items())]
+    stats = [{"split": k[0], "news_status": k[1], "announcement_status": k[2], "samples": n}
+             for k, n in sorted(counts.items())]
+    return stats, month_receipts, reused
 
 
 def build(args):
     start_time = datetime.now()
     numeric, source_manifest, pinned_files = checked_anchor(args.numeric)
-    capture = Capture(args.capture.resolve(), prior=args.prior_capture.resolve() if args.prior_capture else None)
+    capture = Capture(args.capture.resolve(), prior=args.prior_capture.resolve() if args.prior_capture else None,
+                      text_store=args.text_store)
     if capture.root == capture.prior:
         raise ValueError("The read-only prior capture and current capture must be distinct")
     args.output.mkdir(parents=True, exist_ok=True)
@@ -643,7 +786,7 @@ def build(args):
     code_dir = Path(__file__).parent
     implementation = {name: file_hash(code_dir / name) for name in (
         "cn_disclosures.py", "cn_text_sources.py", "cn_text_corpus.py", "cn_text_facts.py", "cn_text_index.py", "text_input.py",
-        "text_dataset.py", "karpo_numeric.py", "numeric_loader.py", "encoding_cache.py")}
+        "cn_text_store.py", "text_dataset.py", "karpo_numeric.py", "numeric_loader.py", "encoding_cache.py")}
     config = dict(index=INDEX_VERSION, cleaning=CLEANING_VERSION, dedup=DEDUP_VERSION, budget=BUDGET_VERSION,
                   identity=ASSOCIATION_VERSION, pit=VERSION_RULE, html_parser=HTML_PARSER_VERSION,
                   evidence=EVIDENCE_VERSION, evidence_profile=args.profile, document_limits=LIMITS[args.profile],
@@ -653,7 +796,7 @@ def build(args):
                                        for name in ("tokenizers", "duckdb", "pyarrow", "beautifulsoup4", "pymupdf")},
                   implementation_sha256=implementation)
     rule_hash = sha(json.dumps([ANCHOR, {k: implementation[k] for k in (
-        "cn_text_corpus.py", "cn_text_sources.py", "cn_text_facts.py", "cn_text_index.py", "text_input.py"
+        "cn_text_corpus.py", "cn_text_sources.py", "cn_text_store.py", "cn_text_facts.py", "cn_text_index.py", "text_input.py"
     )}, config["dependency_versions"]], sort_keys=True).encode())
     with duckdb.connect(config={"threads": 2, "memory_limit": "1400MB",
                                "temp_directory": str(args.cache / "duckdb-spill")}) as con:
@@ -674,7 +817,8 @@ def build(args):
         news_start = selected_range[0] - timedelta(days=LOOKBACK["company_news"] - 1)
         docs, states, counts = normalize(con, numeric, capture, scopes, args.project, args.external_sources, known,
                                          budget, args.cache, tmp, qa_start, selected_range[1], args.workers,
-                                         args.prior_cache, args.profile, rule_hash, news_start)
+                                         args.prior_cache, args.profile, rule_hash, news_start, args.tokenizer,
+                                         args.previous)
         del known
         coverage = coverage_points(scopes, states, args.source_audit, tmp, capture, news_start)
         corpus = {p.relative_to(tmp).as_posix(): {"sha256": file_hash(p), "bytes": p.stat().st_size}
@@ -683,7 +827,9 @@ def build(args):
                   "requested_start": args.sample_start, "requested_end": args.sample_end}
         version = "cn-text-" + sha(json.dumps(params, default=str, sort_keys=True).encode())[:24]
         selector = Selector(docs, budget, version)
-        sample_stats = index_samples(con, numeric, tmp, selector, coverage, selected_range)
+        index_seed = sha(json.dumps([config, pinned_files, [str(x) for x in selected_range]], sort_keys=True).encode())
+        sample_stats, month_receipts, reused = index_samples(con, numeric, tmp, selector, coverage, selected_range,
+                                                            args.previous, index_seed)
     index_files = sorted((tmp / "sample_text_index").rglob("*.parquet"))
     if not index_files or sum(pq.ParquetFile(p).metadata.num_rows for p in index_files) != sum(
         row["samples"] for row in sample_stats
@@ -703,6 +849,8 @@ def build(args):
         sample_count=sum(row["samples"] for row in sample_stats), sample_range=[str(x) for x in selected_range],
         requested_capture_range=[str(start), str(end)], max_native_tokens_per_modality=BUDGET, config=config,
         capture_root=str(capture.root), prior_capture_root=str(capture.prior) if capture.prior else None,
+        body_store=os.path.relpath(capture.texts.root, tmp),
+        month_receipts=month_receipts, reused_index_months=reused,
         source_audit=str(args.source_audit) if args.source_audit else None,
         source_scope_count=len(coverage), sources=sorted({row["source"] for row in coverage}),
         source_scope_receipts={(p.as_posix() if p.parents[2] != capture.root else p.relative_to(capture.root).as_posix()):
@@ -719,6 +867,9 @@ def build(args):
         documents=counts, model_eligible_versions=len(docs), sample_status_distribution=sample_stats, files=corpus,
     )
     write_json(tmp / "manifest.json", manifest)
+    if args.stage_only:
+        print(tmp.resolve(), flush=True)
+        return tmp
     dest = args.output / version
     if dest.exists():
         raise FileExistsError(f"Existing immutable release {dest}; staged result remains at {tmp}")
@@ -732,6 +883,9 @@ def main():
     p.add_argument("--numeric", type=Path, required=True)
     p.add_argument("--capture", type=Path, required=True)
     p.add_argument("--prior-capture", type=Path, help="Read-only earlier scopes and archived originals")
+    p.add_argument("--text-store", type=Path, help="Shared text-only content store for both captures")
+    p.add_argument("--stage-only", action="store_true", help="Leave verified shards staged for in-place publication")
+    p.add_argument("--previous", type=Path, help="Reuse index months with identical verified dependencies")
     p.add_argument("--prior-cache", type=Path, help="Read-only cache of PyMuPDF extraction by original SHA-256")
     p.add_argument("--tokenizer", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
@@ -740,7 +894,7 @@ def main():
     p.add_argument("--external-sources", type=Path, help="Read-only numeric source archives")
     p.add_argument("--prior-text", type=Path, help="Read-only verified prior PDF text by original SHA-256")
     p.add_argument("--source-audit", type=Path)
-    p.add_argument("--workers", type=int, choices=(1, 2), default=2)
+    p.add_argument("--workers", type=int, choices=range(1, 9), default=4)
     p.add_argument("--profile", choices=LIMITS, default="conservative")
     p.add_argument("--sample-start", type=date.fromisoformat, help="QA only")
     p.add_argument("--sample-end", type=date.fromisoformat, help="QA only")

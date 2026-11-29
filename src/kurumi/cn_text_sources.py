@@ -7,6 +7,7 @@ import gzip
 import hashlib
 import html
 import json
+import os
 import re
 import threading
 import time
@@ -41,7 +42,8 @@ SIGNIFICANT_ANNOUNCEMENT = re.compile(
     r"重组|并购|资产收购|控制权|实际控制人.{0,12}变更|"
     r"发行.{0,12}(?:股份|可转债)|募集资金.{0,12}完成|回购|利润分配|"
     r"增持|减持|质押|诉讼|仲裁|处罚|立案|违约|逾期|计提减值|"
-    r"风险警示|终止上市|退市|停牌|复牌"
+    r"风险警示|终止上市|退市|停牌|复牌|订单|股权转让|资产处置|担保|冻结|解禁|"
+    r"资金占用|问询|审计意见|经营数据|事故|许可证|复产|产能|合同.{0,12}(?:终止|解除)"
 )
 PAPER_BOARD = re.compile(r"node_\d+\.htm$")
 PAPER_ARTICLE = re.compile(r"(?:^|/)content_\d+(?:_\d+)?\.htm$")
@@ -60,9 +62,19 @@ def file_hash(path: Path) -> str:
 
 def atomic(path: Path, data: bytes):
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f"{path.name}.{threading.get_ident()}.part")
-    temporary.write_bytes(data)
-    temporary.replace(path)
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.part")
+    try:
+        temporary.write_bytes(data)
+        for delay in (0.02, 0.08, 0.25, None):
+            try:
+                temporary.replace(path)
+                break
+            except PermissionError:
+                if os.name != "nt" or delay is None:
+                    raise
+                time.sleep(delay)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def write_json(path: Path, value):
@@ -91,20 +103,26 @@ def months(start: date, end: date):
 
 
 class Capture:
-    def __init__(self, root: Path, interval: float = 0.25, prior: Path | None = None):
+    def __init__(self, root: Path, interval: float = 0.25, prior: Path | None = None, *, text_store=None,
+                 retry_failed=False):
+        from .cn_text_store import TextStore
+
         self.root = root
         self.interval = interval
         self.prior = prior
+        self.texts = TextStore(text_store or root.parent / "texts")
+        self.retry_failed = retry_failed
         self._next_request = {}
         self._lock = threading.Lock()
 
     def raw(self, data: bytes, extension: str) -> dict:
+        if extension == "pdf" or data.startswith(b"%PDF-"):
+            return {"raw_ref": None, **self.texts.register_pdf(data)}
         digest = sha(data)
-        compressed = extension != "pdf"
-        name = f"raw/{digest[:2]}/{digest}.{extension}" + (".gz" if compressed else "")
+        name = f"raw/{digest[:2]}/{digest}.{extension}.gz"
         destination = self.root / name
         if not destination.is_file():
-            atomic(destination, gzip.compress(data, compresslevel=3, mtime=0) if compressed else data)
+            atomic(destination, gzip.compress(data, compresslevel=3, mtime=0))
         return {"raw_ref": name, "raw_hash": digest, "raw_bytes": len(data)}
 
     def read(self, receipt: dict) -> bytes:
@@ -116,8 +134,23 @@ class Capture:
             raise ValueError(f"Source SHA-256 mismatch: {path}")
         return data
 
-    def reusable(self, receipt):
-        if receipt["query_status"] != "ok" or not (self.root / receipt["raw_ref"]).is_file():
+    def reusable(self, receipt, title=""):
+        if receipt["query_status"] != "ok":
+            return False
+        original = self.texts.original(receipt["raw_hash"]) if receipt.get("raw_hash") else None
+        if original:
+            if original["parse_status"] != "ok":
+                return False
+            try:
+                body = self.texts.read(original["body_hash"])
+            except (OSError, ValueError):
+                return False
+            if not title:
+                return True
+            from .cn_text_store import text_quality
+
+            return text_quality(body, title) == "ok"
+        if not receipt.get("raw_ref") or not (self.root / receipt["raw_ref"]).is_file():
             return False
         if receipt["source"] == NBS_SOURCE and NBS_ARTICLE.fullmatch(urlsplit(receipt["url"]).path):
             return b"Please enable JavaScript and refresh the page." not in self.read(receipt)
@@ -132,15 +165,15 @@ class Capture:
         if start > now_mono:
             time.sleep(start - now_mono)
 
-    def fetch(self, source: str, url: str, extension="html", *, data=None) -> dict:
+    def fetch(self, source: str, url: str, extension="html", *, data=None, document_title="") -> dict:
         request_key = sha(json.dumps([VERSION, url, data], sort_keys=True).encode())
         relative = Path("requests") / source / request_key[:2] / (request_key + ".json")
         path = self.root / relative
         previous = read_json(path) if path.is_file() else None
         if previous:
-            if self.reusable(previous):
+            if self.reusable(previous, document_title):
                 return previous
-            if previous["query_status"] != "ok" and (
+            if not self.retry_failed and (previous["query_status"] != "ok" or previous.get("raw_media") == "pdf") and (
                 datetime.now(UTC) - datetime.fromisoformat(previous["retrieved_at"]) < timedelta(minutes=30)
             ):
                 return previous
@@ -148,8 +181,8 @@ class Capture:
             old = read_json(old_path)
             if old.get("raw_ref"):
                 old["raw_ref"] = str((self.prior / old["raw_ref"]).resolve())
-                if self.reusable(old):
-                    return old
+            if self.reusable(old, document_title):
+                return old
         receipt = {"source": source, "url": url, "parameters": data, "retrieved_at": now()}
         if previous and previous.get("raw_ref"):
             receipt["previous_raw_ref"] = previous["raw_ref"]
@@ -270,9 +303,15 @@ def cninfo_scope(capture, exchange, start, end, *, category="", search="", symbo
             reason = "changing_total"
             break
         expected = total
+        prior_count = len(seen)
+        for row in rows or ():
+            item = cninfo_record(row, exchange, fetched)
+            if item["source_doc_id"]:
+                seen[(item["source_doc_id"], item["symbol"])] = item
         overflow = expected > max_pages * CNINFO_PAGE_SIZE
+        reset = page > 1 and len(seen) == prior_count
         # On a single crowded day use the effective symbols in the frozen security master.
-        if overflow and (start < end or not symbol and historical_symbols is not None and not search):
+        if (overflow or reset) and (start < end or overflow and not symbol and historical_symbols is not None and not search):
             if start < end:
                 mid = start + (end - start) // 2
                 child = [(start, mid, symbol, org_id), (mid + timedelta(days=1), end, symbol, org_id)]
@@ -282,16 +321,12 @@ def cninfo_scope(capture, exchange, start, end, *, category="", search="", symbo
                                    symbol=code, org_id=oid, max_pages=max_pages,
                                    historical_symbols=historical_symbols)["scope_key"]
                       for lo, hi, code, oid in child]
-            result = scope_row(CNINFO, "announcement", key, start, end, "split", receipts, [],
-                               reason="query exceeds public pagination capacity")
+            result = scope_row(CNINFO, "announcement", key, start, end, "split", receipts, list(seen.values()),
+                               reason="duplicate_or_reset_page" if reset else "query exceeds public pagination capacity")
             result.update(shards=shards, provider_total=expected, category=category, search=search,
                           exchange=exchange, symbol=symbol)
             write_json(path, result)
             return result
-        for row in rows or ():
-            item = cninfo_record(row, exchange, fetched)
-            if item["source_doc_id"]:
-                seen[(item["source_doc_id"], item["symbol"])] = item
         if not data.get("hasMore"):
             complete = len(seen) == expected
             reason = None if complete else "pagination_count_mismatch"
@@ -299,7 +334,7 @@ def cninfo_scope(capture, exchange, start, end, *, category="", search="", symbo
         if not rows:
             reason = "empty_page_before_end"
             break
-        if page > 1 and len(seen) <= (page - 1) * CNINFO_PAGE_SIZE:
+        if reset:
             reason = "duplicate_or_reset_page"
             break
     else:
@@ -523,9 +558,19 @@ def body_receipt(capture, row, source):
     if not url:
         return None
     path = capture.root / "bodies" / source / (record_key(row) + ".json")
-    if path.is_file() and capture.reusable(saved := read_json(path)):
+    title = row["title"]
+    if path.is_file() and capture.reusable(saved := read_json(path), title):
         return saved
-    receipt = capture.fetch(source, url, "pdf" if row["kind"] == "announcement" else "html")
+    if capture.prior:
+        earlier = capture.prior / path.relative_to(capture.root)
+        if earlier.is_file():
+            saved = read_json(earlier)
+            if saved.get("raw_ref"):
+                saved["raw_ref"] = (capture.prior / saved["raw_ref"]).as_posix()
+            if capture.reusable(saved, title):
+                write_json(path, saved)
+                return saved
+    receipt = capture.fetch(source, url, "pdf" if row["kind"] == "announcement" else "html", document_title=title)
     write_json(path, receipt)
     return receipt
 
@@ -573,13 +618,14 @@ def acquisition_main():
     parser.add_argument("--interval", type=float, default=0.25)
     parser.add_argument("--skip-bodies", action="store_true")
     parser.add_argument("--directory-bodies", action="store_true",
-                        help="Fetch prioritized originals from already reconciled CNINFO directory partitions")
+                        help="Fetch prioritized originals already identified in CNINFO directory partitions")
     parser.add_argument("--exchange", choices=EXCHANGES, action="append")
     parser.add_argument("--security-history", type=Path, help="Frozen security history for over-limit daily queries")
     parser.add_argument("--category", default="")
     parser.add_argument("--search", default="")
     parser.add_argument("--body-title")
     parser.add_argument("--max-pdf-kib", type=int)
+    parser.add_argument("--text-store", type=Path)
     parser.add_argument("--sections")
     parser.add_argument("--dates", type=Path, help="Optional explicit archive-edition date list")
     parser.add_argument("--parallel-scopes", type=int, choices=range(1, 9), default=1)
@@ -589,7 +635,7 @@ def acquisition_main():
         parser.error("use a valid interval and nonempty date range")
     if args.directory_bodies and (args.source != CNINFO or args.skip_bodies):
         parser.error("directory-bodies requires CNINFO and connects completed partitions to original files")
-    capture = Capture(args.capture, args.interval, args.prior_capture)
+    capture = Capture(args.capture, args.interval, args.prior_capture, text_store=args.text_store)
     title_filter = re.compile(args.body_title) if args.body_title else (
         SIGNIFICANT_ANNOUNCEMENT if args.directory_bodies else None)
     if args.source == NBS_SOURCE:
@@ -616,10 +662,11 @@ def acquisition_main():
         entries = []
         for path in capture.root.glob("scopes/CNINFO/*.json"):
             scope = read_json(path)
-            if (scope["pagination_complete"] and not any(scope.get(k) for k in ("category", "search", "symbol"))
+            if (scope["records"] and (not args.exchange or scope.get("exchange") in args.exchange)
+                    and not any(scope.get(k) for k in ("category", "search", "symbol"))
                     and str(args.start) <= scope["start_at"] and scope["end_at"] <= str(args.end)):
                 entries.append((scope["end_at"], path))
-        scopes = [path for _, path in sorted(entries)]
+        scopes = [path for _, path in sorted(entries, reverse=True)]
 
         def get_scope(path):
             return read_json(path)
@@ -635,7 +682,7 @@ def acquisition_main():
         if scope["query_status"] == "split":
             for key in scope["shards"]:
                 finish(read_json(capture.scope(scope["source"], key)))
-        elif not args.skip_bodies:
+        if not args.skip_bodies:
             count, success = acquire_bodies(capture, scope, args.workers, title_filter=title_filter,
                                             max_pdf_kib=args.max_pdf_kib)
             print(scope["scope_key"], scope["query_status"], scope["returned_count"], count, success, flush=True)

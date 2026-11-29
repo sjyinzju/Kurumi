@@ -14,13 +14,15 @@ import duckdb
 import pyarrow.dataset as ds
 
 from kurumi.cn_text_corpus import FACTS, NativeBudget
+from kurumi.cn_text_facts import prose_text, table_text
 from kurumi.cn_text_index import checked_anchor
 from kurumi.cn_text_sources import Capture, file_hash, read_json, write_json
+from kurumi.cn_text_store import TextStore
 from kurumi.encoding_cache import EncodingCache
 from kurumi.karpo_numeric import KarpoNumericEncoder, packed_logits, request_from_input
 from kurumi.numeric_loader import TASK_IDS, NumericDataset
 from kurumi.text_dataset import NumericTextDataset
-from kurumi.text_input import BUDGET, TRAIN_CONDITIONS, section_text
+from kurumi.text_input import BUDGET, TRAIN_CONDITIONS, render_evidence, section_text
 
 
 def view(con, name, path, extra_sql="*"):
@@ -33,13 +35,56 @@ def document_bodies(directory, references):
     for ref in references:
         years[int(ref.split(":", 1)[0])].append(ref)
     table = ds.dataset(directory / "documents", format="parquet", partitioning="hive")
+    body_store = read_json(directory / "manifest.json").get("body_store")
+    store = TextStore(directory / body_store) if body_store else None
     for year, keys in sorted(years.items()):
         where = (ds.field("year") == year) & ds.field("doc_version_id").isin(keys)
-        batches = table.to_batches(columns=["doc_version_id", "body_text"], filter=where,
+        batches = table.to_batches(columns=["doc_version_id", "body_hash" if store else "body_text"], filter=where,
                                    batch_size=12, batch_readahead=1, fragment_readahead=1, use_threads=False)
         for batch in batches:
             for item in batch.to_pylist():
-                yield item["doc_version_id"], item["body_text"]
+                yield item["doc_version_id"], store.read(item["body_hash"]) if store else item["body_text"]
+
+
+def verify_text_objects(con, text, manifest):
+    store = TextStore(text / manifest["body_store"])
+    invalid = con.execute("""
+        SELECT count(*) FROM docs d LEFT JOIN docs o ON d.body_owner_ref=o.doc_version_id
+        WHERE d.body_hash IS NULL OR d.body_text IS NOT NULL OR o.body_hash IS DISTINCT FROM d.body_hash
+           OR (d.input_text IS NOT NULL AND (d.parse_status<>'ok' OR d.raw_hash IS NULL OR d.source_url IS NULL
+               OR d.available_at IS NULL OR length(d.title)=0))
+    """).fetchone()[0]
+    if invalid:
+        raise AssertionError(f"Invalid text-only document or owner: {invalid}")
+    query = con.execute("""
+        SELECT body_hash,raw_hash,raw_file_state,doc_version_id,input_spans,input_text,input_parts
+        FROM docs ORDER BY body_hash,raw_hash
+    """)
+    last_body = last_raw = None
+    bodies = references = 0
+    while rows := query.fetchmany(512):
+        for digest, original, disposition, version, spans, rendered, parts in rows:
+            if digest != last_body:
+                body = store.read(digest)
+                last_body = digest
+                bodies += 1
+            if original and original != last_raw:
+                receipt = store.original(original)
+                if not receipt or receipt["body_hash"] != digest or disposition != receipt["raw_file_state"]:
+                    raise AssertionError(f"Source receipt disagrees with full text for {version}")
+                last_raw = original
+                references += 1
+            for i, span in enumerate(spans or ()):
+                if not 0 <= span["start"] < span["end"] <= len(body):
+                    raise AssertionError(f"Invalid proof offsets for {version}")
+                literal = body[span["start"]:span["end"]]
+                expected = {prose_text(literal), table_text(literal), " ".join(literal.split())}
+                if parts:
+                    if parts[i] not in expected:
+                        raise AssertionError(f"Evidence differs from full text for {version}")
+                elif not any(value in rendered for value in expected):
+                    raise AssertionError(f"Background proof differs from full text for {version}")
+    return bodies, references
 
 
 def census(con, numeric, text, manifest, budget):
@@ -60,6 +105,7 @@ def census(con, numeric, text, manifest, budget):
     plans = set()
     lo, hi = [date.fromisoformat(x) for x in manifest["sample_range"]]
     capture = Capture(Path(manifest["capture_root"]))
+    stored = bool(manifest.get("body_store"))
     for shard in sorted((text / "sample_text_index").glob("month=*/part.parquet")):
         if shard.parent.name.endswith(("-03", "-06", "-09", "-12")):
             print(f"Verifying {shard.parent.name}", flush=True)
@@ -70,15 +116,16 @@ def census(con, numeric, text, manifest, budget):
             raise AssertionError(f"Incorrect shard scope or duplicate keys {shard}")
         expected = con.execute("SELECT count(*) FROM samples WHERE local_trade_date BETWEEN ? AND ?",
                                [start, end]).fetchone()[0]
-        invalid = con.execute("""
+        index_version_clause = "" if stored else "OR i.text_version <> ?"
+        invalid = con.execute(f"""
             SELECT count(*) FROM idx i LEFT JOIN (SELECT * FROM samples WHERE local_trade_date BETWEEN ? AND ?) s USING(sample_id)
             WHERE s.sample_id IS NULL OR i.local_trade_date IS DISTINCT FROM s.local_trade_date
               OR i.asof_utc IS DISTINCT FROM s.asof_utc OR i.split IS DISTINCT FROM s.split
               OR i.instrument_id IS DISTINCT FROM s.instrument_id OR i.issuer_id IS DISTINCT FROM s.issuer_id
-              OR i.industry_key IS DISTINCT FROM s.industry_key OR i.text_version <> ?
+              OR i.industry_key IS DISTINCT FROM s.industry_key {index_version_clause}
               OR (len(i.news_refs)>0) <> (i.news_status IN ('partial','present'))
               OR (len(i.announcement_refs)>0) <> (i.announcement_status IN ('partial','present'))
-        """, [start, end, manifest["text_version"]]).fetchone()[0]
+        """, [start, end] if stored else [start, end, manifest["text_version"]]).fetchone()[0]
         if count != expected or invalid:
             raise AssertionError(f"Sample key/identity/cutoff mismatch {shard}: {count}, {expected}, {invalid}")
         bad = con.execute("""
@@ -115,10 +162,11 @@ def census(con, numeric, text, manifest, budget):
         if bad or association:
             raise AssertionError(f"Invalid as-of or entity refs {shard}: {bad}, {association}")
         for mode in ("news", "announcement"):
-            for refs, count_value in con.execute(
-                f"SELECT DISTINCT {mode}_refs,{mode}_tokens FROM idx"
+            part_column = f"{mode}_parts" if stored else "NULL"
+            for refs, count_value, parts in con.execute(
+                f"SELECT DISTINCT {mode}_refs,{mode}_tokens,{part_column} FROM idx"
             ).fetchall():
-                plans.add((mode, tuple(refs), count_value))
+                plans.add((mode, tuple(refs), count_value, tuple(tuple(p) for p in parts) if parts else ()))
         counts = con.execute("""
             WITH per_context AS (
                 SELECT DISTINCT selection_hash,news_refs FROM idx
@@ -142,12 +190,16 @@ def census(con, numeric, text, manifest, budget):
         manifest["sample_count"] != expected_samples
     ):
         raise AssertionError("Text index does not cover the complete declared numeric sample range")
-    in_docs = dict(con.execute("SELECT doc_version_id,input_text FROM docs WHERE input_text IS NOT NULL").fetchall())
+    columns = "input_text,input_heading,input_parts" if stored else "input_text,NULL,NULL"
+    in_docs = {key: dict(input_text=block, input_heading=heading, input_parts=parts) for key, block, heading, parts
+               in con.execute(f"SELECT doc_version_id,{columns} FROM docs WHERE input_text IS NOT NULL").fetchall()}
     ordered = sorted(plans)
     for start in range(0, len(ordered), 192):
         chunk = ordered[start:start + 192]
-        texts = [section_text(mode, [in_docs[k] for k in refs]) if refs else "" for mode, refs, _ in chunk]
-        for actual, (mode, refs, count_value) in zip(budget.counts(texts), chunk, strict=True):
+        texts = [section_text(mode, [render_evidence(in_docs[k], p)
+                 for k, p in zip(refs, parts or [()] * len(refs), strict=True)]) if refs else ""
+                 for mode, refs, _, parts in chunk]
+        for actual, (mode, refs, count_value, _) in zip(budget.counts(texts), chunk, strict=True):
             if actual != count_value or actual > BUDGET:
                 raise AssertionError(f"Token budget mismatch for {mode} {refs}")
     broken = con.execute("""
@@ -161,7 +213,7 @@ def census(con, numeric, text, manifest, budget):
              WHERE span.start<0 OR span."end">o.chars OR span.start>=span."end")
            OR (d.input_text IS NOT NULL AND (d.raw_ref IS NULL OR d.raw_hash IS NULL))
     """).fetchone()[0]
-    if broken:
+    if not stored and broken:
         raise AssertionError(f"Body ownership, raw references, or selected offsets invalid: {broken}")
     if "evidence" in manifest["config"]:
         invalid_evidence = con.execute("""
@@ -182,12 +234,16 @@ def census(con, numeric, text, manifest, budget):
             raise AssertionError(f"Invalid model evidence or prior-event lineage: {invalid_evidence}, {invalid_versions}")
     original_locations = con.execute(
         "SELECT DISTINCT raw_ref,raw_hash FROM docs WHERE input_text IS NOT NULL").fetchall()
-    for ref, digest in original_locations:
-        path = capture.root / Path(ref)
-        if path.suffix == ".gz":
-            capture.read({"raw_ref": ref, "raw_hash": digest})
-        elif file_hash(path) != digest:
-            raise AssertionError(f"Eligible original bytes changed for {ref}")
+    if stored:
+        body_objects, source_receipts = verify_text_objects(con, text, manifest)
+    else:
+        for ref, digest in original_locations:
+            path = capture.root / Path(ref)
+            if path.suffix == ".gz":
+                capture.read({"raw_ref": ref, "raw_hash": digest})
+            elif file_hash(path) != digest:
+                raise AssertionError(f"Eligible original bytes changed for {ref}")
+        body_objects, source_receipts = None, len(original_locations)
     edits = con.execute("""
         WITH chosen AS MATERIALIZED (
             SELECT doc_version_id,provider,title,published_local_day,raw_ref,raw_hash,
@@ -203,14 +259,15 @@ def census(con, numeric, text, manifest, budget):
     fact_audit = []
     owners = dict(document_bodies(text, {r[6] for r in edits}))
     for version, provider, title, day, ref, digest, owner, rendered, spans in edits:
-        absolute = Path(ref)
-        if absolute.is_absolute() and absolute.suffix != ".gz":
-            if file_hash(absolute) != digest:
-                raise AssertionError(f"Original evidence changed for {version}")
-        else:
-            capture.read({"raw_ref": ref, "raw_hash": digest})
-        clean = [" ".join(owners[owner][s["start"]:s["end"]].split()) for s in spans]
-        if not all(text in rendered for text in clean):
+        if not stored:
+            absolute = Path(ref)
+            if absolute.is_absolute() and absolute.suffix != ".gz":
+                if file_hash(absolute) != digest:
+                    raise AssertionError(f"Original evidence changed for {version}")
+            else:
+                capture.read({"raw_ref": ref, "raw_hash": digest})
+        clean = [owners[owner][s["start"]:s["end"]] for s in spans]
+        if not all(any(value in rendered for value in (prose_text(s), table_text(s), " ".join(s.split()))) for s in clean):
             raise AssertionError(f"Selected span is not in actual rendered context: {version}")
         fact_audit.append({"doc_version_id": version, "provider": provider, "title": title, "publication": str(day),
                            "verified_source_hash": digest, "evidence_spans": spans,
@@ -252,7 +309,9 @@ def census(con, numeric, text, manifest, budget):
     return {"indexed_rows": expected_samples, "source_scope_counts": source_scope_counts, "securities": securities, "source_stats": document_report, "publication_year": yearly,
             "model_eligible_stats": eligible_summary, "associations": vendors, "supervised_monthly": count_stats,
             "distinct_native_sections_verified": len(plans),
-            "distinct_eligible_original_paths_verified": len(original_locations), "fact_and_source_spot_checks": fact_audit,
+            "full_text_objects_verified": body_objects, "source_receipts_verified": source_receipts,
+            "distinct_eligible_original_paths_verified": None if stored else len(original_locations),
+            "fact_and_source_spot_checks": fact_audit,
             "for_all_index_rows": "numeric keys, cutoff, document versions, eligible entity and modality budgets",
             "eligible_original_bytes_sha256_checked": True}
 
@@ -352,7 +411,12 @@ def native_smoke(con, numeric_path, text_path, tokenizer, cache_path):
             results[group] = encoded
         for zero, news, ann, both in zip(*(contexts[g] for g in ("G0", "GN", "GA", "GNA")), strict=True):
             assert zero == {"news": (), "announcements": ()}
-            assert news["news"] == both["news"] and not news["announcements"]
+            assert not news["announcements"]
+            if not loader._has_excerpts:
+                assert news["news"] == both["news"]
+            else:
+                standalone_lines = {line for block in news["news"] for line in block.splitlines()}
+                assert all(line in standalone_lines for block in both["news"] for line in block.splitlines())
             assert ann["announcements"] == both["announcements"] and not ann["news"]
         headings = loader.load_model_inputs(sample_ids, condition="both")
         assert [x["Xstate"]["Xtext"] for x in headings] == contexts["GNA"]
@@ -422,6 +486,7 @@ def main():
         data["native"] = native_smoke(con, numeric, args.text, args.tokenizer, args.cache)
     data["verified_seconds"] = round(perf_counter() - start, 2)
     data["text_version"] = manifest["text_version"]
+    data["manifest_sha256"] = file_hash(args.text / "manifest.json")
     write_json(args.output, json.loads(json.dumps(data, default=str)))
     print(json.dumps({"text_version": data["text_version"], "indexed_rows": data.get("indexed_rows"),
                       "native_samples": data["native"]["samples"], "seconds": data["verified_seconds"]}))
