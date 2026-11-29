@@ -1,17 +1,19 @@
-"""Acquire prioritized known gaps and bounded dated scopes from the official archives."""
+"""Resume the known body gap queue from the official archives."""
 
 from __future__ import annotations
 
 import argparse
 import re
+from array import array
+from bisect import bisect_right
 from collections import Counter, defaultdict, deque
-from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-from kurumi.cn_text_corpus import initial_document
-from kurumi.cn_text_index import collected_rows
+from kurumi.cn_text_corpus import document_class, initial_document
+from kurumi.cn_text_index import LOOKBACK
 from kurumi.cn_text_sources import (
     SIGNIFICANT_ANNOUNCEMENT,
     Capture,
@@ -19,6 +21,7 @@ from kurumi.cn_text_sources import (
     cninfo_scope,
     paper_scope,
     read_json,
+    record_key,
     scope_row,
     soup,
     write_json,
@@ -27,6 +30,8 @@ from kurumi.cn_text_sources import (
 PRIORITY_YEARS = (2026, 2025, 2024, 2018, 2019, 2017, 2021, 2020, 2022, 2023, 2016, 2015)
 HIGH_VALUE = re.compile(r"合同|中标|业绩.*(?:预告|快报|修正)|投产|风险|担保|违约|诉讼|处罚|终止|停产|重组|更正")
 ADMINISTRATIVE = re.compile(r"(?:摘要|英文版|会议决议|股东大会通知|法律意见书|独立董事|制度)$")
+REPORT_TITLE = re.compile(r"(?:年度报告|半年度报告|(?:第)?[一三]季(?:度)?报(?:告)?)"
+                          r"(?:全文)?(?:[（(](?:修订|更正|更新)[^）)]*[）)])?$")
 SSE_REGULATORY = "SSE-regulatory"
 SSE_LISTS = (
     "https://www.sse.com.cn/regulation/listing/disposition/",
@@ -35,54 +40,100 @@ SSE_LISTS = (
 )
 
 
-def prioritized(capture, minimum, maximum):
-    snapshot = [(p, read_json(p), "") for root in (capture.prior, capture.root) if root
-                for p in sorted(root.glob("scopes/*/*.json"))]
-    rows = collected_rows(snapshot, capture, None, None, minimum)
+def prioritized(capture, minimum, maximum, *, kind=None, provider=None, already_verified=()):
+    roots = tuple(root for root in (capture.root, capture.prior) if root)
+    receipts = {root: {(p.parent.name, p.stem) for p in root.glob("bodies/*/*.json")} for root in roots}
     sort_index = {year: rank for rank, year in enumerate(PRIORITY_YEARS)}
-    for row in rows:
-        raw_date = (row.get("published_raw") or "")[:10]
-        if not row["source_url"] or not str(minimum) <= raw_date <= str(maximum):
-            continue
-        if row["kind"] == "announcement" and (not SIGNIFICANT_ANNOUNCEMENT.search(row["title"])
-                or ADMINISTRATIVE.search(row["title"]) or int(row.get("declared_size_kib") or 0) > 4_096):
-            continue
-        if row.get("_body_receipt") and capture.reusable(row["_body_receipt"], row["title"]):
-            continue
-        yield sort_index.get(int(raw_date[:4]), 99), raw_date, row
+    first_day, last_day = str(minimum), str(maximum)
+    seen = set()
+
+    def usable(row, key):
+        for root, names in receipts.items():
+            if (row["provider"], key) not in names:
+                continue
+            receipt = read_json(root / "bodies" / row["provider"] / f"{key}.json")
+            if receipt.get("raw_hash") in already_verified:
+                return True
+            if receipt.get("raw_ref") and root != capture.root:
+                receipt["raw_ref"] = (root / receipt["raw_ref"]).as_posix()
+            if capture.reusable(receipt, row["title"]):
+                return True
+        return row.get("raw_hash") in already_verified
+
+    for root in roots:
+        for path in sorted(root.glob("scopes/*/*.json")):
+            if path.parent.name == "SSE-disclosure" or (provider and path.parent.name != provider):
+                # The exchange attachment host serves an interactive JavaScript page.
+                continue
+            scope = read_json(path)
+            if kind and scope["kind"] != kind:
+                continue
+            for row in scope["records"]:
+                raw_date = (row.get("published_raw") or "")[:10]
+                if not row["source_url"] or not first_day <= raw_date <= last_day:
+                    continue
+                key = record_key(row)
+                if key in seen:
+                    continue
+                seen.add(key)
+                if not usable(row, key):
+                    yield sort_index.get(int(raw_date[:4]), 99), raw_date, row
 
 
-def draw(rows, limits):
+def draw(rows, limits, priority_days=None, uncovered_days=None):
     groups = defaultdict(list)
     for rank, day, row in rows:
-        bucket = row["kind"], rank, row.get("exchange") or row["provider"], day[:7]
-        groups[bucket].append((HIGH_VALUE.search(row["title"]) is None, day, row))
-    queues = [deque(sorted(rows, key=lambda item: (item[0], item[1], item[2]["source_url"])))
-              for _, rows in sorted(groups.items())]
+        issuer = row.get("exchange"), row.get("symbol")
+        dates = (priority_days or {}).get(issuer, ())
+        periodic = bool(REPORT_TITLE.search(row["title"]))
+        window = "company_news" if row["kind"] == "news" else document_class(row)
+        lookback = LOOKBACK[window]
+        observed = date.fromisoformat(day)
+        position = bisect_right(dates, observed)
+        frozen = position < len(dates) and dates[position] < observed + timedelta(days=lookback)
+        missing = (uncovered_days or {}).get(issuer, ())
+        stamp = observed.toordinal()
+        opportunity = (bisect_right(missing, stamp + lookback - 1) - bisect_right(missing, stamp))
+        title_rank = (-1 if periodic else 0 if HIGH_VALUE.search(row["title"]) or
+                      SIGNIFICANT_ANNOUNCEMENT.search(row["title"])
+                      else 2 if ADMINISTRATIVE.search(row["title"]) else 1)
+        bucket = row["kind"], title_rank, rank, row.get("exchange") or row["provider"], day[:7]
+        groups[bucket].append((not frozen, -opportunity, day, row))
+    # Exhaust priority bands across years before moving to ordinary and procedural filings.
+    queues = defaultdict(list)
+    for (_, tier, *_), rows in sorted(groups.items()):
+        queues[tier].append(deque(sorted(rows, key=lambda item: (*item[:-1], item[-1]["source_url"]))))
+    groups.clear()
+    del priority_days, uncovered_days
     seen = set()
-    while queues and any(limits.values()):
-        left = []
-        for queue in queues:
-            while queue:
-                row = queue.popleft()[-1]
-                mode = row["kind"]
-                if not limits[mode]:
+    for band in sorted(queues):
+        active = queues[band]
+        while active:
+            left = []
+            for queue in active:
+                while queue:
+                    row = queue.popleft()[-1]
+                    mode = row["kind"]
+                    if limits[mode] == 0:
+                        break
+                    key = record_key(row)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    yield row
+                    if limits[mode] is not None:
+                        limits[mode] -= 1
+                    if queue and limits[mode] != 0:
+                        left.append(queue)
                     break
-                if row["source_url"] in seen:
-                    continue
-                seen.add(row["source_url"])
-                yield row
-                limits[mode] -= 1
-                if queue and limits[mode]:
-                    left.append(queue)
-                break
-        queues = left
+            active = left
 
 
-def acquire(capture, rows, cache, workers, previous_hashes):
+def acquire(capture, rows, cache, workers, previous_hashes, *, checkpoint=None):
     counts = Counter()
     new = set()
     failed = Counter()
+    blocked = set()
 
     def fetch(row):
         receipt = body_receipt(capture, row, row["provider"])
@@ -95,18 +146,95 @@ def acquire(capture, rows, cache, workers, previous_hashes):
     with ThreadPoolExecutor(max_workers=workers) as pool:
         pending = iter(rows)
         while batch := [r for _, r in zip(range(workers * 3), pending)]:
-            active = [r for r in batch if failed[r["provider"]] < workers * 3]
+            active = []
+            for row in batch:
+                source = row["provider"]
+                if source in blocked:
+                    counts[(source, "deferred_after_repeated_transport_failure")] += 1
+                else:
+                    active.append(row)
             for source, status, digest in pool.map(fetch, active):
                 counts[(source, status)] += 1
+                transport_failure = status in {
+                    "HTTP_401", "HTTP_403", "HTTP_429", "HTTP_502", "HTTP_503", "HTTP_504",
+                    "ConnectTimeout", "ConnectionError", "ReadTimeout", "ProxyError", "SSLError",
+                }
+                failed[source] = failed[source] + 1 if transport_failure else 0
+                if failed[source] >= workers * 3:
+                    blocked.add(source)
                 if status == "ok":
-                    failed[source] = 0
                     if digest not in previous_hashes:
                         new.add(digest)
-                elif not digest:
-                    failed[source] += 1
-            if sum(counts.values()) % 120 < workers * 3:
-                print(f"Processed {sum(counts.values()):,}, new valid originals {len(new):,}", flush=True)
+            processed = sum(counts.values())
+            if processed % 120 < workers * 3:
+                print(f"Processed {processed:,}, new valid originals {len(new):,}, deferred sources {sorted(blocked)}",
+                      flush=True)
+                if checkpoint:
+                    checkpoint(counts, new)
     return counts, new
+
+
+def frozen_dates(paths, previous=None, kind=None):
+    if not paths:
+        return {}
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    venues = {"SH": "SSE", "SZ": "SZSE", "BJ": "BSE"}
+    columns = ["sample_id", "security_id", "local_trade_date"]
+    keys = pa.concat_tables([pq.read_table(path, columns=columns) for path in paths])
+    if previous and kind:
+        import duckdb
+
+        with duckdb.connect(config={"threads": 2, "memory_limit": "1400MB"}) as con:
+            con.register("selected", keys)
+            con.read_parquet(str(previous / "sample_text_index/**/*.parquet")).create_view("indexed")
+            if kind == "news":
+                con.read_parquet(str(previous / "documents/**/*.parquet")).create_view("docs")
+                absent = """NOT EXISTS (
+                    SELECT 1 FROM unnest(i.news_refs) AS n(ref)
+                    JOIN docs d ON d.doc_version_id=n.ref AND d.evidence_issuer_id=i.issuer_id
+                )"""
+            else:
+                absent = "coalesce(len(i.announcement_refs),0)=0"
+            keys = con.execute(f"""
+                SELECT s.* FROM selected s LEFT JOIN indexed i USING(sample_id,local_trade_date)
+                WHERE {absent}
+            """).to_arrow_table()
+    grouped = defaultdict(set)
+    for row in keys.to_pylist():
+        code, suffix = row["security_id"].rsplit("-", 1)[-1].split(".", 1)
+        if suffix in venues:
+            grouped[venues[suffix], code].add(row["local_trade_date"])
+    return {key: sorted(value) for key, value in grouped.items()}
+
+
+def uncovered_announcement_days(previous, anchor):
+    if not previous or not anchor:
+        return {}
+    import duckdb
+
+    from kurumi.cn_text_index import checked_anchor
+
+    numeric, _, _ = checked_anchor(anchor)
+    with duckdb.connect(config={"threads": 2, "memory_limit": "900MB"}) as con:
+        con.execute("SET enable_progress_bar=false")
+        con.read_parquet(str(previous / "sample_text_index/**/*.parquet")).create_view("indexed")
+        con.read_parquet(str(numeric / "reports/training_samples.parquet")).create_view("eligible")
+        cursor = con.execute("""
+            SELECT i.instrument_id, list(epoch(i.local_trade_date)::BIGINT // 86400 + 719163
+                                        ORDER BY i.local_trade_date)
+            FROM indexed i SEMI JOIN eligible e USING(sample_id,local_trade_date,split)
+            WHERE len(i.announcement_refs)=0 GROUP BY i.instrument_id
+        """)
+        venues = {"SH": "SSE", "SZ": "SZSE", "BJ": "BSE"}
+        days = {}
+        while rows := cursor.fetchmany(128):
+            for instrument, dates in rows:
+                code, suffix = instrument.rsplit("-", 1)[-1].split(".", 1)
+                if suffix in venues:
+                    days[venues[suffix], code] = array("i", dates)
+    return days
 
 
 def sse_scope(capture, url, identity):
@@ -155,25 +283,71 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("capture", "prior-capture", "output", "cache"):
         parser.add_argument("--" + key, required=True, type=Path)
-    parser.add_argument("--news", type=int, default=160)
-    parser.add_argument("--announcements", type=int, default=900)
-    parser.add_argument("--workers", type=int, default=4, choices=range(1, 7))
+    parser.add_argument("--news", type=int, help="Optional bound for one explicit trial")
+    parser.add_argument("--announcements", type=int, help="Optional bound for one explicit trial")
+    parser.add_argument("--workers", type=int, default=6, choices=range(1, 13))
+    parser.add_argument("--pdf-workers", type=int, default=1, choices=range(1, 7))
     parser.add_argument("--interval", type=float, default=.30)
+    parser.add_argument("--kind", choices=("news", "announcement"))
+    parser.add_argument("--provider", help="One source in the existing receipt inventory")
+    parser.add_argument("--previous", type=Path, help="Previously validated formal release")
+    parser.add_argument("--numeric", type=Path, help="Pinned supervised mother set for historical acquisition priority")
+    parser.add_argument("--priority-samples", type=Path, action="append")
     parser.add_argument("--extra-dates", type=Path, help="Optional dated official archive queues, one date per line")
     parser.add_argument("--retry-failed", action="store_true", help="Retry recent failures after transport recovery")
     parser.add_argument("--sse-numeric", type=Path, help="Read the official SSE regulatory attachments using frozen identity")
     args = parser.parse_args()
-    if args.interval < .2 or min(args.news, args.announcements) < 0:
-        parser.error("invalid pace or body quota")
+    if args.interval < .15 or any(n is not None and n < 0 for n in (args.news, args.announcements)):
+        parser.error("invalid request pace or optional trial bound")
     capture = Capture(args.capture.resolve(), interval=args.interval, prior=args.prior_capture.resolve(),
                       retry_failed=args.retry_failed)
-    existing = {path.stem for path in capture.texts.root.glob("originals/*/*.json")}
+    if args.pdf_workers == 1:
+        run_queue(args, capture)
+    else:
+        with ProcessPoolExecutor(args.pdf_workers) as pool:
+            capture.pdf_executor = pool
+            run_queue(args, capture)
+
+
+def run_queue(args, capture):
+    baseline = args.output.with_suffix(".originals.json")
+    if not baseline.is_file():
+        write_json(baseline, sorted(path.stem for path in capture.texts.root.glob("originals/*/*.json")))
+    existing = set(read_json(baseline))
+    already_verified = set()
+    if args.previous:
+        import pyarrow.dataset as ds
+
+        documents = ds.dataset(args.previous / "documents", format="parquet")
+        statuses = ["ok"] if args.retry_failed else ["ok", "partial"]
+        verified = documents.to_table(columns=["raw_hash", "body_hash"], filter=ds.field("parse_status").isin(statuses))
+        already_verified = {r["raw_hash"] for r in verified.to_pylist()
+                            if r["raw_hash"] and capture.texts.body_path(r["body_hash"]).is_file()}
     limits = {"news": args.news, "announcement": args.announcements}
-    counts, new = Counter(), set()
-    if any(limits.values()):
-        queued = draw(prioritized(capture, date(2014, 7, 9), date(2026, 6, 30)), limits.copy())
-        counts, new = acquire(capture, queued, args.cache, args.workers, existing)
-    scopes = []
+    previous = read_json(args.output) if args.output.is_file() else {}
+    counts = Counter({(r["source"], r["status"]): r["count"] for r in previous.get("attempts", ())})
+    new = set(previous.get("new_raw_hashes", ()))
+    scopes = previous.get("scopes", [])
+
+    def save_more(attempts=None, digests=()):
+        merged = counts + (attempts or Counter())
+        originals = new | set(digests)
+        write_json(args.output, {"new_raw_hashes": sorted(originals), "new_valid_originals": len(originals),
+                                 "scopes": scopes, "attempts": [
+                                     dict(source=s, status=k, count=n) for (s, k), n in sorted(merged.items())]})
+
+    if any(n != 0 for n in limits.values()):
+        candidates = prioritized(capture, date(2014, 7, 9), date(2026, 6, 30), kind=args.kind,
+                                 provider=args.provider, already_verified=already_verified)
+        priority = frozen_dates(args.priority_samples, args.previous, args.kind)
+        population = uncovered_announcement_days(args.previous, args.numeric) if args.kind != "news" else {}
+        if population:
+            print(f"Prioritizing {sum(map(len, population.values())):,} uncovered supervised announcement days", flush=True)
+        queued = draw(candidates, limits.copy(), priority, population)
+        del priority, population
+        acquired, digests = acquire(capture, queued, args.cache, args.workers, existing, checkpoint=save_more)
+        counts.update(acquired)
+        new.update(digests)
     if args.extra_dates:
         text = args.extra_dates.read_text(encoding="utf-8-sig")
         dates = [date.fromisoformat(line.strip()) for line in text.splitlines() if line.strip()]
@@ -183,7 +357,7 @@ def main():
                 scopes.append({k: scope[k] for k in ("source", "scope_key", "query_status", "pagination_complete",
                                                      "returned_count", "failure_reason")})
                 for row in scope["records"]:
-                    if row["source_url"] and (row["kind"] == "news" or SIGNIFICANT_ANNOUNCEMENT.search(row["title"])):
+                    if row["source_url"] and (not args.kind or row["kind"] == args.kind):
                         candidates.append((0, day.isoformat(), row))
         extra, acquired = acquire(capture, draw(candidates, limits.copy()), args.cache, args.workers, existing | new)
         counts.update(extra)
@@ -206,8 +380,7 @@ def main():
         extra, acquired = acquire(capture, candidates, args.cache, args.workers, existing | new)
         counts.update(extra)
         new.update(acquired)
-    write_json(args.output, {"new_raw_hashes": sorted(new), "new_valid_originals": len(new), "scopes": scopes,
-                             "attempts": [dict(source=s, status=k, count=n) for (s, k), n in sorted(counts.items())]})
+    save_more()
 
 
 if __name__ == "__main__":

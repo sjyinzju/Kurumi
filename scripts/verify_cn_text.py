@@ -17,7 +17,7 @@ from kurumi.cn_text_corpus import FACTS, NativeBudget
 from kurumi.cn_text_facts import prose_text, table_text
 from kurumi.cn_text_index import checked_anchor
 from kurumi.cn_text_sources import Capture, file_hash, read_json, write_json
-from kurumi.cn_text_store import TextStore
+from kurumi.cn_text_store import TextStore, readable_pdf_ranges
 from kurumi.encoding_cache import EncodingCache
 from kurumi.karpo_numeric import KarpoNumericEncoder, packed_logits, request_from_input
 from kurumi.numeric_loader import TASK_IDS, NumericDataset
@@ -51,32 +51,35 @@ def verify_text_objects(con, text, manifest):
     invalid = con.execute("""
         SELECT count(*) FROM docs d LEFT JOIN docs o ON d.body_owner_ref=o.doc_version_id
         WHERE d.body_hash IS NULL OR d.body_text IS NOT NULL OR o.body_hash IS DISTINCT FROM d.body_hash
-           OR (d.input_text IS NOT NULL AND (d.parse_status<>'ok' OR d.raw_hash IS NULL OR d.source_url IS NULL
+           OR (d.input_text IS NOT NULL AND (d.parse_status NOT IN ('ok', 'partial') OR d.raw_hash IS NULL OR d.source_url IS NULL
                OR d.available_at IS NULL OR length(d.title)=0))
     """).fetchone()[0]
     if invalid:
         raise AssertionError(f"Invalid text-only document or owner: {invalid}")
     query = con.execute("""
-        SELECT body_hash,raw_hash,raw_file_state,doc_version_id,input_spans,input_text,input_parts
+        SELECT body_hash,raw_hash,raw_file_state,doc_version_id,input_spans,input_text,input_parts,parse_status
         FROM docs ORDER BY body_hash,raw_hash
     """)
-    last_body = last_raw = None
+    last = None
+    receipt = None
     bodies = references = 0
     while rows := query.fetchmany(512):
-        for digest, original, disposition, version, spans, rendered, parts in rows:
-            if digest != last_body:
+        for digest, original, disposition, version, spans, rendered, parts, status in rows:
+            if last is None or digest != last[0]:
                 body = store.read(digest)
-                last_body = digest
                 bodies += 1
-            if original and original != last_raw:
+            if original and (digest, original) != last:
                 receipt = store.original(original)
                 if not receipt or receipt["body_hash"] != digest or disposition != receipt["raw_file_state"]:
                     raise AssertionError(f"Source receipt disagrees with full text for {version}")
-                last_raw = original
                 references += 1
+            last = (digest, original)
+            reliable = readable_pdf_ranges(body, receipt) if status == "partial" and receipt else ()
             for i, span in enumerate(spans or ()):
                 if not 0 <= span["start"] < span["end"] <= len(body):
                     raise AssertionError(f"Invalid proof offsets for {version}")
+                if status == "partial" and not any(lo <= span["start"] < span["end"] <= hi for lo, hi, _ in reliable):
+                    raise AssertionError(f"Evidence touches an unverified PDF page for {version}")
                 literal = body[span["start"]:span["end"]]
                 expected = {prose_text(literal), table_text(literal), " ".join(literal.split())}
                 if parts:

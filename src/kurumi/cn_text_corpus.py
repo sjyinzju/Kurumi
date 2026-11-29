@@ -32,7 +32,7 @@ from .karpo_numeric import KARPO_ENCODING_FILES
 from .cn_text_store import text_quality
 
 CLEANING_VERSION = "cn-original-spans.v1"
-HTML_PARSER_VERSION = "cn-archived-article-html.v3"
+HTML_PARSER_VERSION = "cn-archived-article-html.v4"
 PDF_CACHE_TAG = "pdf-cn-original-spans.v1"  # PyMuPDF 1.26.7
 ASSOCIATION_VERSION = "cn-historical-identity.v1"
 DEDUP_VERSION = "same-facts-shingles.v2"
@@ -277,8 +277,17 @@ def body_normalize(text):
     return unicodedata.normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "")).strip()
 
 
-def html_body(capture, row, receipt):
-    root = soup(capture, receipt)
+def article_title(value):
+    return value and len(CJK.findall(value)) >= 3 and not CHROME.search(value)
+
+
+def html_body(capture, row, receipt, *, payload=None):
+    if payload is None:
+        root = soup(capture, receipt)
+    else:
+        from bs4 import BeautifulSoup
+
+        root = BeautifulSoup(payload, "html.parser")
     if row["provider"] == NBS_SOURCE:
         container = root.select_one(".detail-text-content .txt-content, .detail-text-content, .TRS_Editor")
         pub = root.select_one("meta[name=PubDate]")
@@ -304,25 +313,28 @@ def html_body(capture, row, receipt):
     else:
         container = root.select_one(
             "#content_article, .content_article, #ozoom, #ContentBody, #articleContent, "
-            "#mainCon founder-content, #mainCon, .neiyee, founder-content, .article-content")
+            "#mainCon founder-content, #mainCon, .neiyee, founder-content, .article-content, .tc_con")
         title = root.select_one(".article-content h1, .article-header h1, #title h1, #mainTxt h1")
-        if title and title.get_text(strip=True):
-            row["title"] = title.get_text(" ", strip=True)
+        if title and article_title(candidate := title.get_text(" ", strip=True)):
+            row["title"] = candidate
     if not container:
         return ""
     for element in container.select("script, style, iframe, noscript, nav, .share, .print, .advertisement, .related-news"):
         element.decompose()
     for element in container.select("br"):
         element.replace_with("\n")
-    from bs4 import NavigableString
+    from bs4 import Comment, NavigableString
 
     def blocks(element):
         inline = []
         for child in element.children:
+            if isinstance(child, Comment):
+                continue
             if isinstance(child, NavigableString):
                 inline.append(str(child))
                 continue
-            if child.name not in {"table", "p", "li", "div", "section", "article", "center", "h2", "h3", "h4"}:
+            if child.name not in {"table", "p", "li", "div", "section", "article", "center", "h2", "h3", "h4",
+                                  "html", "body"}:
                 inline.append(child.get_text(" "))
                 continue
             if inline:
@@ -503,9 +515,14 @@ def initial_document(row, capture, known_bodies, cache, prior_cache=None):
             return row | dict(body="", parse_status="body_hash_mismatch", parser=stored["parser"])
         status = stored["parse_status"]
         metadata = stored.get("metadata", {})
+        if "title" in metadata and not article_title(metadata["title"]) and article_title(row.get("title")):
+            metadata = {k: v for k, v in metadata.items() if k != "title"}
         if status == "ok":
             status = text_quality(body, metadata.get("title") or row["title"])
+        from .cn_text_store import readable_pdf_ranges
+
         return row | metadata | dict(body=body, parse_status=status, parser=stored["parser"],
+            _readable_ranges=readable_pdf_ranges(body, stored) if status == "partial" else None,
             raw_file_state=stored["raw_file_state"], failure_reason=stored.get("failure_reason"))
     if receipt and row["kind"] == "news" and receipt.get("raw_ref"):
         return parsed_html(row, capture, receipt)
@@ -569,18 +586,20 @@ def initial_document(row, capture, known_bodies, cache, prior_cache=None):
                       retrieved_at=retrieved, parser=parser, raw_file_state=disposition)
 
 
-def parsed_html(row, capture, receipt):
+def parsed_html(row, capture, receipt, *, payload=None):
     original = row
     row = dict(row)
     try:
-        body = html_body(capture, row, receipt)
+        body = html_body(capture, row, receipt, payload=payload)
         status = text_quality(body, row["title"])
     except (OSError, ValueError):
         body = ""
         status = "html_parse_failed"
     metadata = {k: row[k] for k in ("title", "published_raw", "time_evidence") if row.get(k) != original.get(k)}
-    stored = capture.texts.register_html(receipt["raw_hash"], body, status, HTML_PARSER_VERSION, metadata)
-    return row | dict(body=body, parse_status=status, raw_hash=receipt["raw_hash"], raw_ref=receipt["raw_ref"],
+    stored = capture.texts.register_html(receipt["raw_hash"], body, status, HTML_PARSER_VERSION, metadata,
+                                         raw_file_state="source_archive" if payload is None else "not_retained",
+                                         raw_media=receipt.get("raw_media", "html"))
+    return row | dict(body=body, parse_status=status, raw_hash=receipt["raw_hash"], raw_ref=receipt.get("raw_ref"),
                       retrieved_at=receipt["retrieved_at"], parser=HTML_PARSER_VERSION,
                       raw_file_state=stored["raw_file_state"])
 

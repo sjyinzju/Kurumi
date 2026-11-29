@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from .cn_text_corpus import ECONOMIC, SPACE, evidence_spans, normalized_body, source_metadata
 from .cn_text_sources import sha
 
-EVIDENCE_VERSION = "cn-company-evidence.v2"
+EVIDENCE_VERSION = "cn-company-evidence.v3"
 LIMITS = {
     "conservative": {"news": 920, "event": 880, "periodic": 740},
     "compact": {"news": 256, "event": 288, "periodic": 224},
@@ -26,6 +26,14 @@ PREDICATE = re.compile(
     r"达成|开发|许可|突破|获得|接获|收到|接到|完成|验收|供应|受理|确认|承诺|拖欠|"
     r"(?:营业(?:总)?收入|净利(?:润)?|现金流净额)(?:同比|为|达)"
 )
+BUSINESS_CONTEXT = re.compile(
+    r"合作协议|战略合作|框架协议|服务项目|技术许可|产能|生产线|投标|采购|"
+    r"业务(?:拓展|布局|收入|模式)|供货|供应商|客户|交付|补给|销售渠道|"
+    r"相应义务|表决权|资金往来|重大风险|一致行动|交割|不再续签"
+)
+OBSERVED_ACTION = re.compile(r"将|拟|已|计划|协议约定|承接|提供|实施|开展|部署|限制|不能|停止|仍需|尚待")
+OPERATING_EXPLANATION = re.compile(r"主要原因|主要系|主要由于|受[^。；，]{2,24}影响|"
+                                   r"经营变化|公司业务|报告期内.{0,28}(?:订单|客户|供应商|产能|回款)")
 SUBJECT = re.compile(
     r"(?:营业(?:总)?收入|净利润|毛利率|净资产|经营活动.{0,8}现金流|"
     r"每股收益|产销量|销量|产量|订单|合同|货款|应收|贷款|投资额|"
@@ -55,19 +63,33 @@ ROLE_LEAD = re.compile(r"(?:对|向|以|由|为|与|和|起诉|收购|被告(?:�
 ROLE_ACTION = re.compile(r"立案|调查|处罚|罚款|处以|责令|起诉|被诉|判决|裁定|仲裁|冻结|公开谴责|通报批评|监管警示|"
                          r"担保|欠款|拖欠|偿还|供应|采购|客户|供应商|收购|交易对手|签订|签署|订立")
 SHARED_ROLE = re.compile(r"^\s*(?:与|同|及|和|、)\s*$")
+SHARED_OUTCOME = re.compile(r"^[^。！？；，、]{0,54}(?:均|皆|共同)(?=.{0,20}(?:增长|下降|实现|完成|获得|收到|"
+                            r"签署|签订|投产|增持|减持|超过|达到|为|被|承担|提供|已|拟|将))|"
+                            r"^等(?:上市)?公司[^。！？；，、]{0,55}(?:业绩.{0,12}(?:修正|下修|上修)|"
+                            r"签署|签订|收到监管|获准发行)")
+STAKE_ROLE = re.compile(r"(?:受让|收购|持有|获配|认购|获得|增持|减持|转让|出让|控制)(?:的)?(?:标的)?\s*$")
+STAKE_VALUE = re.compile(r"^\s*[\d,.]+\s*(?:(?:万|亿)?股|[%％]\s*(?:的)?(?:股份|股权|股票))")
+DISCLOSURE_REFERENCE = re.compile(r"^(?:当日|此前|日前|最新|发布(?:的)?)?公告")
+BYLINE = re.compile(r"^(?:[◎⊙○□■]?\s*(?:本报)?记者|[○□]?编辑|20\d{2}[-年]\d{1,2}[-月]\d{1,2}日?\s+来源)")
+CONNECTED = re.compile(r"^(?:根据(?:协议|公告|安排)|按照(?:协议|规划)|双方|该(?:业务|服务|协议|方案)|"
+                       r"除上述|就此|公司方面|并(?:已|将|拟|在))")
 UNSAFE_COLUMNS = re.compile(r"[\u3400-\u9fff] {3,}[\u3400-\u9fff]|\d {3,}[-+−]?\d")
 CLAUSE_END = re.compile(r"[。！？][”’」』）)]*$")
 METRIC_NAME = (r"(?:营业(?:总)?收入|归属于.{0,24}(?:净利润|权益)|扣除.{0,24}净利润|"
                r"经营活动.{0,12}现金流|(?:总)?资产(?:总计|总额)?|负债(?:合计|总计|总额)?|"
-               r"(?:加权平均)?净资产(?:收益率)?|[基本稀释]{2}每股收益|销售毛利率)")
+               r"(?:加权平均)?净资产(?:收益率)?|[基本稀释]{2}每股收益|销售毛利率|"
+               r"研发投入(?:合计)?|分部收入|主营业务成本|分部利润)")
 METRIC_ROW = re.compile(r"^\s*" + METRIC_NAME + r"[^\d\n\f]{0,32}(?:[ \t]{2,}|\|)\s*[-−+]?\d[^\n\f]*$")
 WRAPPED_METRIC_NAME = re.compile(r"^\s*" + METRIC_NAME + r"\s*(?:[（(](?:万)?元[）)])?\s*$")
 WRAPPED_METRIC_VALUES = re.compile(r"^\s*[-−+]?\d[\d,.+%−-]*(?:\s{2,}|\s*\|\s*)[-−+]?\d")
-PERIOD_COLUMNS = re.compile(r"本报告期|本季度|本期金额|本期发生额|年初至报告期末|本期末|本报告期末|本年末")
+PERIOD_COLUMNS = re.compile(r"本报告期|本季度|本期金额|本期发生额|年初至报告期末|本期末|本报告期末|本年末|"
+                            r"第一季度(?=[^\n\f]{0,80}(?:第二|第三|第四)季度)")
 ANNUAL_COLUMNS = re.compile(r"^[ \t]*(?:项目[ \t|]+)?20\d{2}[ \t]*年(?=.*(?:[ \t]{2,}|\|)[ \t]*20\d{2}[ \t]*年)", re.M)
 MONEY_UNIT = re.compile(r"[（(](?:(?:人民币|美元|港币)?(?:亿|万|千)?元)[）)]|"
                         r"单位\s*[:：]\s*(?:(?:亿|万|千)?元|人民币|美元|港币)")
+EXPLICIT_UNIT = re.compile(r"单位\s*[:：]\s*(?:(?:人民币|美元|港币)\s*)?(?:亿|万|千)?元")
 TABLE_NUMBER = re.compile(r"(?<![\d.])[-−+]?\d[\d,]*(?:\.\d+)?%?")
+LABEL_TAIL = re.compile(r"[\u3400-\u9fff]{2,20}")
 CHINESE_WRAP = re.compile(r"(?<=[\u3400-\u9fff])\s*\n\s*(?=[\u3400-\u9fff])")
 DISCLOSED_OUTCOME = re.compile(r"(?:予以|采取|决定)[^。；]{0,28}(?:公开谴责|通报批评|监管警示|公开认定)|"
                                r"(?:出具|发表)[^。；]{0,34}(?:无保留意见|保留意见|否定意见|无法表示意见)")
@@ -95,7 +117,9 @@ def substantive(text):
         return False
     if subject and QUANTITY.search(text):
         return True
-    return bool(PREDICATE.search(text) and (ECONOMIC.search(text) or subject or QUANTITY.search(text))
+    business = BUSINESS_CONTEXT.search(text)
+    return bool((PREDICATE.search(text) or business and OBSERVED_ACTION.search(text))
+                and (ECONOMIC.search(text) or subject or QUANTITY.search(text) or business)
                 and not (PROCEDURAL.search(text) and not QUANTITY.search(text)))
 
 
@@ -107,6 +131,14 @@ def prose_text(literal):
     return SPACE.sub(" ", CHINESE_WRAP.sub("", literal)).strip()
 
 
+def join_labeled_values(row, suffix):
+    label, separator, values = row.partition(" | ")
+    if (separator and LABEL_TAIL.fullmatch(suffix) and WRAPPED_METRIC_NAME.fullmatch(label + suffix)
+            and WRAPPED_METRIC_VALUES.match(values)):
+        return label + suffix + separator + values
+    return None
+
+
 def table_text(literal):
     rows = []
     for line in re.split(r"[\n\f]", literal):
@@ -115,6 +147,8 @@ def table_text(literal):
         normalized = re.sub(r"[ \t]{2,}|\t", " | ", line.strip())
         if rows and WRAPPED_METRIC_NAME.fullmatch(rows[-1]) and WRAPPED_METRIC_VALUES.match(line):
             rows[-1] += " | " + normalized
+        elif rows and (restored := join_labeled_values(rows[-1], normalized)):
+            rows[-1] = restored
         else:
             rows.append(normalized)
     return "\n".join(rows)
@@ -150,7 +184,10 @@ def periodic_table(body):
     wrapped = False
     start = end = 0
     page = start_page = 1
+    consumed = -1
     for line in re.finditer(r"[^\n\f]+|\f", body):
+        if line.start() < consumed:
+            continue
         literal = line[0]
         if literal == "\f":
             page += 1
@@ -162,8 +199,13 @@ def periodic_table(body):
             if end:
                 yield start, end, start_page, table_text(body[start:end])
                 end = 0
-            prefix = body[max(line.start() - 240, 0):line.start()]
+            same_page = body.rfind("\f", 0, line.start()) + 1
+            prefix = body[max(line.start() - 240, same_page):line.start()]
             units = list(MONEY_UNIT.finditer(prefix))
+            if not units:
+                # Some quarterly reports print just one unit above both current-period tables.
+                prefix = body[max(line.start() - 650, same_page):line.start()]
+                units = list(EXPLICIT_UNIT.finditer(prefix))
             unit_line = max(prefix.rfind(separator, 0, units[-1].start()) for separator in ("\n", "\f")) + 1 if units else len(prefix)
             header = (line.start() - len(prefix) + unit_line, line.end(), page)
             wrapped = False
@@ -173,13 +215,22 @@ def periodic_table(body):
             continue
         combined = wrapped and WRAPPED_METRIC_VALUES.match(literal)
         wrapped = False
-        if header and (METRIC_ROW.fullmatch(literal) or combined) and len(TABLE_NUMBER.findall(literal)) >= 2:
+        next_line = None
+        repaired = None
+        if header and re.search(r"[ \t]{2,}[-−+]?\d", literal.strip()):
+            next_line = re.match(r"\n[ \t]*([\u3400-\u9fff]{2,20})[ \t]*(?=[\n\f]|$)",
+                                 body[line.end():line.end() + 55])
+            repaired = next_line and join_labeled_values(re.sub(r"[ \t]{2,}|\t", " | ", literal.strip()), next_line[1])
+        if header and (METRIC_ROW.fullmatch(literal) or combined or repaired) and len(TABLE_NUMBER.findall(literal)) >= 2:
             if not end:
                 start, header_end, start_page = header
-                if line.start() - header_end > 160 or not MONEY_UNIT.search(body[start:line.end()]):
+                if line.start() - header_end > 205 or not MONEY_UNIT.search(body[start:line.end()]):
                     header = None
                     continue
             end = line.end()
+            if repaired:
+                end += next_line.end()
+                consumed = end
             continue
         if end and MONEY_UNIT.fullmatch(literal.strip()):
             end = line.end()
@@ -190,10 +241,25 @@ def periodic_table(body):
             yield start, end, start_page, table_text(body[start:end])
             end = 0
             header = None
-        elif header and line.end() - header[1] > 160:
+        elif header and line.end() - header[1] > 205:
             header = None
     if end:
         yield start, end, start_page, table_text(body[start:end])
+
+
+def shared_outcomes(text, matches):
+    group = []
+    for index, mention in enumerate(matches):
+        group.append(mention)
+        end = mention[1]
+        next_start = matches[index + 1][0] if index + 1 < len(matches) else len(text)
+        if index + 1 < len(matches) and SHARED_ROLE.fullmatch(text[end:next_start]):
+            continue
+        if len({actor for _, _, actor, _ in group}) > 1:
+            lead = re.split(r"[,，；。！？]", text[:group[0][0]])[-1]
+            if not (COMPARISON.search(lead) or REFERENCE_ONLY.search(lead)) and SHARED_OUTCOME.search(text[end:]):
+                yield from ((actor, name) for _, _, actor, name in group)
+        group = []
 
 
 def news_actors(text, identity, day, matches=None):
@@ -202,15 +268,23 @@ def news_actors(text, identity, day, matches=None):
         matches = identity.mentions(text, day)
     if not matches:
         return ()
-    actors = {}
+    actors = dict(shared_outcomes(text, matches))
     for start, end, instrument, name in matches:
         intro = re.split(r"[,，；。！？]", text[:start])[-1]
         tail = text[end:]
         lead = re.split(r"[。；！？]", tail, maxsplit=1)[0]
-        verb = PREDICATE.search(lead)
-        if COMPARISON.search(intro) or REFERENCE_ONLY.search(intro) or COMPARISON.match(lead):
-            continue
+        verb = PREDICATE.search(lead) or (OBSERVED_ACTION.search(lead) if BUSINESS_CONTEXT.search(text) else None)
         localized = re.split(r"[,，；。！？]", lead, maxsplit=1)[0]
+        if COMPARISON.search(intro) or COMPARISON.match(lead):
+            continue
+        stake = STAKE_ROLE.search(intro) and STAKE_VALUE.search(localized)
+        named_disclosure = (REFERENCE_ONLY.search(intro) and DISCLOSURE_REFERENCE.search(localized)
+                            and re.search(r"[,，]\s*(?:公司|该(?:公司|交易|协议|事项)|本次)", lead))
+        if stake or named_disclosure:
+            actors[instrument] = name
+            continue
+        if REFERENCE_ONLY.search(intro):
+            continue
         role = ROLE_LEAD.search(intro) and ROLE_ACTION.search(intro + localized)
         if not role and (not verb or PREDICATE.search(intro) or COMPARISON.search(lead[:verb.start()])):
             continue
@@ -269,8 +343,47 @@ def article_identity(identity, day, body):
     return SimpleNamespace(mentions=mentions, name_at=identity.name_at)
 
 
+def focused_paragraphs(body, title, identity, day, issuer_link):
+    """Keep connected paragraphs of short, directly attributed company stories."""
+    if len(body) > 1_850 or len(issuer_link) != 1 or COMPARISON.search(title):
+        return ()
+    instrument = issuer_link[0][1]
+    headline = {actor for _, _, actor, _ in identity.mentions(title, day)}
+    if headline != {instrument} or {actor for _, _, actor, _ in identity.mentions(body, day)} != headline:
+        return ()
+    title_key = normal_literal(title)
+    anchored = False
+    spans = []
+    for start, end, page, _ in evidence_spans(body, split_long=False):
+        text = prose_text(body[start:end])
+        if not 20 <= len(text) <= 550 or BYLINE.match(text) or normal_literal(text) == title_key:
+            continue
+        facts = [piece[0] for piece in SENTENCE.finditer(text) if substantive(piece[0])]
+        contains_issuer = any(actor == instrument for fact in facts for actor, _ in news_actors(fact, identity, day))
+        connected = anchored and (CONTEXT.match(text) or ANAPHORA.match(text) or CONNECTED.match(text))
+        if (not (contains_issuer or connected) or COMPARISON.match(text)
+                or not CLAUSE_END.search(text)):
+            continue
+        spans.append((start, end, page, text))
+        anchored = True
+    if spans:
+        return {(instrument, identity.name_at(instrument, day) or title): spans}
+    return ()
+
+
 def company_facts(row, body, identity, day, relations):
     """Return whole fact spans grouped by the actor that can see them in training."""
+    ranges = row.get("_readable_ranges")
+    if ranges is None:
+        return _company_facts(row, body, identity, day, relations)
+    result = defaultdict(list)
+    for start, end, page in ranges:
+        for actor, spans in _company_facts(row, body[start:end], identity, day, relations).items():
+            result[actor].extend((start + lo, start + hi, page + (pg or 1) - 1, text) for lo, hi, pg, text in spans)
+    return result
+
+
+def _company_facts(row, body, identity, day, relations):
     if not day or row.get("news_scope") == "macro":
         return {}
     result = defaultdict(list)
@@ -281,6 +394,8 @@ def company_facts(row, body, identity, day, relations):
     title = row.get("title", "")
     if row["kind"] == "news":
         identity = article_identity(identity, day, body)
+        if focus := focused_paragraphs(body, title, identity, day, issuer_link):
+            return focus
     title_actors = news_actors(title, identity, day) if row["kind"] == "news" else ()
     if not title_actors and row["kind"] == "news" and "股份有限公司" in title:
         title_actors = tuple({i: name for _, _, i, name in identity.mentions(title, day)}.items())
@@ -347,7 +462,9 @@ def pick_facts(row, spans, issuer, name, budget, profile):
         table = row["document_class"] == "periodic" and " | " in text and bool(PERIOD_COLUMNS.search(text) or ANNUAL_COLUMNS.search(text))
         explicit = bool(QUANTITY.search(text))
         opening = number < 3 and span[0] < 3_500 and explicit
-        priority = (opening and not table, table, bool(PROTECTION.search(text)), explicit, min(len(ECONOMIC.findall(text)), 3))
+        explains = row["document_class"] == "periodic" and not table and bool(OPERATING_EXPLANATION.search(text))
+        priority = (opening and not table, table, bool(PROTECTION.search(text)), explains, explicit,
+                    min(len(ECONOMIC.findall(text)), 3))
         candidates.append((priority, span, key))
     # Only useful passages are tokenized, and batching bounding both work and memory keeps large PDFs cheap.
     ranked = sorted(candidates, key=lambda x: (x[0], -x[1][0]), reverse=True)[:96]

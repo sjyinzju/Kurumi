@@ -17,7 +17,7 @@ G0 和 GNA 保留无文本评价诊断。训练及推理条件分别记录。G0 
 
 ## 原件、公开时点和归属
 
-按发布地解释可信时钟。巨潮原版 PDF 的归档日期需与索引公开日期一致。索引内为上海当地零点的公告时刻按日期精度处理。只知日期 D 时从上海 D+1 00:00 开始可用。上海证券报、中国证券报、证券时报、证券日报以原出版者固定版次的日期为依据。统计局使用原文章发布字段或版面时间。原件下载时刻独立记录。缺少有效公开时刻、归档一致性不足、正文冲突无法确定时间的记录留供审计。入样要求 available_at <= asof_utc。
+按发布地解释可信时钟。巨潮原版 PDF 和沪深交易所附件的归档日期需与索引公开日期一致。索引内为上海当地零点的公告时刻按日期精度处理。只知日期 D 时从上海 D+1 00:00 开始可用。上海证券报、中国证券报、证券时报、证券日报以原出版者固定版次的日期为依据。证券时报移动版还核对文章 ID 和原版次日期。统计局使用原文章发布字段或版面时间。原件下载时刻独立记录。缺少有效公开时刻、归档一致性不足、正文冲突无法确定时间的记录留供审计。入样要求 available_at <= asof_utc。
 
 按日验证来源证券代码与上市区间。用冻结历史表处理代码切换、北交所归档别名和退市历史。公司新闻用同一完整句或可证实的承接上下文识别主体，也保留被处罚、被起诉、交易对手和担保等有明确语义角色的证据。相同简称在同一天匹配多家时保留待解析。独立陈述的多公司事实按发行人拆选，共享全文。统计局归为宏观背景。市场版和明确点出历史行业的报道可作为背景。单样本最多选一条背景新闻。明确是发行人原样披露的正文归入公告。媒体写作与分析保留在新闻。
 
@@ -25,7 +25,9 @@ G0 和 GNA 保留无文本评价诊断。训练及推理条件分别记录。G0 
 
 ## 清洗与原生输入
 
-PDF 按全页提取并保留原页边界。官方附件从网络响应直接转为文本，原件哈希、提取版本和原件处置状态进入收据。项目已有 PDF 在正文或缺口收据写入并重读后逐份删除。扫描页经 OCR 恢复的未复核内容标为 `partial`，保存供审计。HTML 正文保留章节、段落、表格行列和脚注。正文用 UTF-8 内容哈希归并为单一文本对象。时点相近的转载在同一通道按发行人事实键去重，金额、否定、条件、更正和进展差异进入各自的事实键。联合输入按同一事实键去掉两路重合片段。
+PDF 按全页提取并保留原页边界。网络流超过 8 MiB 后转入非系统盘临时目录，完整提取和收据核验结束后立即删除。项目已有 PDF 在正文或缺口收据写入并重读后逐份删除。原件哈希、提取版本和处置状态进入收据。HTML 和原版文章 JSON 在内存提取，保留章节、段落、表格行列和脚注。正文用 UTF-8 内容哈希归并为单一文本对象。时点相近的转载在同一通道按发行人事实键去重，金额、否定、条件、更正和进展差异进入各自的事实键。联合输入按同一事实键去掉两路重合片段。
+
+部分提取的 PDF 保留 `partial` 状态及未核实页清单。其完整事实可从同一连续可读页区间选取，证据偏移、主体和时点逐项验收。受损页、跨越受损页的拼接及依据不足的 OCR 内容留供审计。短篇公司新闻在标题和正文共同确认同一企业时保留有直接事实或明确承接关系的段落。并列主体共享显式共同结果，交易对手或股份标的保留实际关系。
 
 同一证据保存完整原句、字符偏移和页码。定期报告优先保留可靠的币种、单位、期间与表格行，以及经营解释和公司变化。更正、补充、终止、进展与原事件只有在同发行人和同公告主题可核时链接。独立审阅从原文抽取主要会计行和披露事实，在同一文档与样本上对照原方案、保守方案和压缩方案。分档收益、未来波动和真实标签均不进入选文。
 
@@ -64,13 +66,19 @@ $archiveText = @('--capture', "$taskText/round2/capture", '--prior-capture', "$t
 $numericTextSources = @('--project', 'E:/Kurumi', '--external-sources', 'E:/QuantData/numeric/.build-cn/sources',
     '--prior-text', 'E:/Kurumi/artifacts/cn_numeric_followup/expanded-sources-20261125/issuer_reports_pit/issuer_reports_pit.parquet')
 $workText = "$taskText/.verify-current"
+New-Item -ItemType Directory -Force -Path "$workText/temp" | Out-Null
+$env:TEMP = "$workText/temp"
+$env:TMP = $env:TEMP
+$sourceTextAudit = (Get-Content -Raw -LiteralPath "$textDirectory/manifest.json"|ConvertFrom-Json).source_audit
 $priorManifest = (Get-FileHash -Algorithm SHA256 -LiteralPath "$textDirectory/manifest.json").Hash.ToLowerInvariant()
-$stagedText = & $pythonText -m kurumi.cn_text_index --numeric $anchorText @archiveText @numericTextSources --tokenizer $karpoText --previous $textDirectory --output "$taskText/round2/releases" --cache "$taskText/round2/current-cache" --source-audit "$taskText/round2/source-audit-current.json" --stage-only | Select-Object -Last 1
+$stagedText = & $pythonText -m kurumi.cn_text_index --numeric $anchorText @archiveText @numericTextSources --tokenizer $karpoText --previous $textDirectory --output "$taskText/round2/releases" --cache "$taskText/round2/current-cache" --source-audit $sourceTextAudit --stage-only | Select-Object -Last 1
 & $pythonText scripts/verify_cn_text.py --numeric $anchorText --text $stagedText --tokenizer $karpoText --output "$workText/verify.json" --cache $workText
 & $pythonText scripts/publish_cn_text_update.py --current $textDirectory --staged $stagedText --expected $priorManifest --verification "$workText/verify.json" --output "$workText/publication.json"
 ~~~
 
-增量采集使用 `scripts/acquire_cn_text_gaps.py`。巨潮跨日期区间发现页码重置时按日期拆分，已观测单条记录保留候选资格。完整性验收核对全文哈希、历史收据、证据偏移、逐月样本键和时点、独立通道预算、原生加载及缓存重放。模型请求分组沿用当前训练入口。
+增量采集使用 `scripts/acquire_cn_text_gaps.py`。队列优先处理完整定期报告、冻结样本的正文缺口和重要事件，随后继续处理其余已知目录。可选试采数量由调用方指定，默认范围按已知来源收据续跑。巨潮跨日期区间发现页码重置时按日期拆分。沪深交易所目录使用 `scripts/acquire_cn_exchange_text.py`，上交所目录用于定位公告原件。证券时报使用 `kurumi.cn_text_sources STCN-paper --mobile-editions` 读取官方移动版，其他报纸读取原始电子报。
+
+完整性验收核对全文哈希、历史收据、证据偏移、逐月样本键和时点、通道预算、原生加载及缓存重放。覆盖比较用固定监督分母，另验 V3 及实际冻结清单。新增信息规则估计与独立语义审阅分别登记。固定事实对照使用 `scripts/review_cn_text_update.py --fixed-statistics docs/cn_text_current_stats.json` 中的原始锚点指纹。
 
 ~~~python
 from kurumi.encoding_cache import EncodingCache

@@ -120,6 +120,35 @@ def test_extracts_the_original_company_text_from_old_newspaper_markup():
     assert record["published_raw"] == "2015-01-12"
 
 
+def test_modern_paper_keeps_paragraphs_and_preserves_official_title():
+    payload = ("<div class='article-header'><h1>M</h1></div><div class='tc_con'><html><body>"
+               "<!--enpcontent--><p>甲方科技发布经营快讯。</p><p>已经开始交付订单。</p></body></html></div>")
+    row = {"provider": "STCN-paper", "title": "甲方科技开始交付"}
+    assert html_body(None, row, {}, payload=payload.encode()) == "甲方科技发布经营快讯。\n\n已经开始交付订单。"
+    assert row["title"] == "甲方科技开始交付"
+
+
+def test_large_pdf_spool_is_removed_after_receipt_registration(tmp_path, monkeypatch):
+    import tempfile
+
+    from kurumi.cn_text_sources import Capture
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    capture = Capture(tmp_path / "capture")
+    data = b"\0" * (1024 * 1024)
+    response = SimpleNamespace(iter_content=lambda **kwargs: iter([b"%PDF-" + data, *([data] * 8)]))
+    paths = []
+
+    def register(path):
+        assert path.stat().st_size == 9 * len(data) + 5
+        paths.append(path)
+        return {"parse_status": "ok", "body_hash": "verified"}
+
+    monkeypatch.setattr(capture.texts, "register_pdf", register)
+    assert capture.pdf_response(response)["body_hash"] == "verified"
+    assert len(paths) == 1 and not paths[0].exists() and not paths[0].parent.exists()
+
+
 def test_news_facts_are_scoped_to_actor_and_keep_the_condition():
     actors = {"甲方科技": "first", "乙方电子": "second"}
 
@@ -153,6 +182,43 @@ def test_full_report_metric_keeps_period_header_currency_and_source_offsets():
     assert "2,003.00 | -232.03 | 不适用" in text
 
 
+def test_partial_pdf_evidence_keeps_complete_pages_and_never_crosses_damage():
+    from kurumi.cn_text_store import readable_pdf_ranges
+
+    body = ("公司已签订框架协议，供应商将在下月交付设备。"
+            "\f公司收到与采购有关的999万元款项。"
+            "\f公司拟续签供货合同，仍需取得审批。")
+    receipt = {"raw_media": "pdf", "pages": 3, "unverified_pages": [2]}
+    ranges = readable_pdf_ranges(body, receipt)
+    row = {"kind": "announcement", "document_class": "event", "_readable_ranges": ranges, "publisher": "甲方科技"}
+    identity = SimpleNamespace(name_at=lambda security, day: None)
+    facts = company_facts(row, body, identity, date(2022, 3, 1), (("instrument", "first", "direct", "code"),))
+    spans = facts["first", "甲方科技"]
+    assert {span[2] for span in spans} == {1, 3}
+    assert all("999" not in body[start:end] for start, end, _, _ in spans)
+    assert not readable_pdf_ranges(body, receipt | {"pages": 2})
+
+
+def test_short_company_story_keeps_context_and_shared_outcome_is_attributed_to_each_actor():
+    actors = {"甲方科技": "first", "乙方电子": "second", "丙方环保": "third"}
+
+    def mentions(text, day):
+        import re
+
+        return sorted((m.start(), m.end(), actor, name)
+                      for name, actor in actors.items() for m in re.finditer(name, text))
+
+    identity = SimpleNamespace(mentions=mentions, name_at=lambda security, day: security)
+    day = date(2022, 3, 1)
+    short = {"kind": "news", "document_class": "news", "title": "甲方科技战略合作"}
+    raw = ("甲方科技拟签署战略合作协议，为对方提供技术服务。\n\n"
+           "根据协议，双方尚需取得经营许可后才能开始试点。")
+    selected = company_facts(short, raw, identity, day, (("instrument", "first", "direct", "name"),))
+    assert [s[-1] for s in selected["first", "first"]] == raw.split("\n\n")
+    group = "甲方科技、乙方电子、丙方环保等2021年全年净利润均实现50%以上增幅。"
+    assert {actor for actor, _ in company_facts(short, group, identity, day, ())} == set(actors.values())
+
+
 def test_late_table_keeps_continued_page_rows_and_note():
     raw = ("报告章节\f" * 16 + "单位：万元\n项目  本报告期  上年同期\n营业收入  42.0  35.0"
            "\f归属于上市公司股东的净利润  -2.4  10.0\n注：上年同期已追溯调整。")
@@ -171,6 +237,17 @@ def test_annual_table_reconnects_wrapped_metric_and_keeps_currency():
     assert "2021 年 | 2020 年" in text and "营业收入（元） | 200.50 | 180.50" in text
     assert "归属于上市公司股东的净利润 | -8.00 | 16.10 | -149.69%" in text
     assert "追溯调整金额" in text and text == table_text(raw[start:end])
+
+
+def test_quarterly_table_recovers_sheet_unit_and_split_profit_label():
+    raw = ("主要财务数据\n单位：元\n" + "上一个表格的项目说明\n" * 24 +
+           "年初至报告期末  上年同期  同比增减\n（2022 年1-3 月）  （2021 年1-3 月）\n"
+           "营业收入  487,114,955.04  496,200,531.07  -1.83%\n"
+           "归属于上市公司股东的  -20,852,698.51  -4,481,078.92  不适用\n净利润\n说明：本期未追溯调整。")
+    start, end, _, text = next(periodic_table(raw))
+    assert "单位：元" in text and "年初至报告期末" in text
+    assert "归属于上市公司股东的净利润 | -20,852,698.51 | -4,481,078.92" in text
+    assert text == table_text(raw[start:end])
 
 
 def test_periodic_template_filter_keeps_specific_disclosures():

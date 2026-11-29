@@ -20,6 +20,7 @@ from verify_cn_text import view
 
 BUSINESS = re.compile(
     r"中标|中选|订单|合同|履约|回购|增持|减持|质押|股权转让|收购|重组|终止本次|冻结|解禁|"
+    r"战略合作|框架协议|合作协议|技术许可|服务项目|交割|不再续签|"
     r"立案|处罚|罚款|判决|仲裁|起诉|被诉|违约|逾期|偿债|资金占用|担保|审计意见|持续经营|"
     r"公开谴责|通报批评|监管警示|保留意见|无法表示意见|"
     r"投产|开工|减产|停产|复产|产能|生产基地|许可证|批复|事故|客户|供应商|分部|分产品|"
@@ -76,7 +77,8 @@ def document_facts(con, name, directory, previous, network):
     q = con.execute(f"""
         SELECT doc_version_id,doc_id,original_version_id,body_hash,raw_hash,evidence_keys,evidence_issuer_id,
                provider,kind,document_class,event_thread,title,input_text,{columns}
-        FROM fact_documents WHERE parse_status='ok' AND input_text IS NOT NULL AND evidence_issuer_id IS NOT NULL
+        FROM fact_documents WHERE parse_status IN ('ok', 'partial') AND input_text IS NOT NULL
+            AND evidence_issuer_id IS NOT NULL
     """)
     while batch := q.fetchmany(1024):
         for ref, doc_id, instance, body, raw, keys, issuer, source, mode, family, event, title, block, parts in batch:
@@ -282,7 +284,7 @@ def measure(anchor, before, after, v3, network, cache, m2=None):
                             WITH report AS (
                                 SELECT p.sample_id,bool_or(d.raw_hash IS NOT NULL) AS reached,
                                        bool_or(d.parse_status='ok' AND d.available_at<=p.asof_utc) AS trusted,
-                                       bool_or(d.parse_status='ok' AND d.available_at<=p.asof_utc AND d.packed
+                                       bool_or(d.parse_status IN ('ok', 'partial') AND d.available_at<=p.asof_utc AND d.packed
                                            AND d.evidence_issuer_id=p.issuer AND date_diff('day',d.published_local_day,
                                                CAST(p.asof_utc+INTERVAL '8 hours' AS DATE)) BETWEEN 0 AND CASE d.document_class
                                                WHEN 'news' THEN {LOOKBACK['company_news'] - 1}

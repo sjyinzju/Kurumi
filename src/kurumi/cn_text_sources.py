@@ -9,6 +9,7 @@ import html
 import json
 import os
 import re
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -24,6 +25,7 @@ from .cn_pit import LOCAL
 VERSION = "cn-text-sources.v1"
 NBS = "https://www.stats.gov.cn/sj/zxfb/"
 PAPER = "https://paper.cnstock.com/"
+STCN_MOBILE = "https://wapepaper.stcn.com/json/"
 CNINFO = "CNINFO"
 PAPER_SOURCE = "CNSTOCK-paper"
 STCN_SOURCE = "STCN-paper"
@@ -35,7 +37,8 @@ CNINFO_PAGE_SIZE = 30
 CNINFO_PAGE_LIMIT = 90
 EXCHANGES = {"SSE": ("sse", "sh"), "SZSE": ("szse", "sz"), "BSE": ("bse", "bj")}
 PAPER_SECTION = re.compile(r"(?:^|[：:·])\s*(?:公司|上市公司|产经|产业|市场|财经新闻)(?:\s|$|[·／/])")
-STCN_SECTION = re.compile(r"^第[A-Z]\d{3}版(?:公司|上市公司\S*|产业|产经|市场|财经新闻)(?:$|[·／/])")
+STCN_SECTION = re.compile(r"^第[A-Z]\d{3}版(?:公司(?:[0-9]+|动态|新闻|纵横|观察)?|上市公司\S*|"
+                          r"产业|产经|市场|财经新闻)(?:$|[·／/])")
 COMPANY_SECTION = re.compile(r"版[：:]\s*(?:公司|上市公司|行业|产业|产经|市场|财经要闻)")
 SIGNIFICANT_ANNOUNCEMENT = re.compile(
     r"业绩(?:预告|快报)|签订.{0,14}合同|重大合同|中标|投产|停产|"
@@ -104,7 +107,7 @@ def months(start: date, end: date):
 
 class Capture:
     def __init__(self, root: Path, interval: float = 0.25, prior: Path | None = None, *, text_store=None,
-                 retry_failed=False):
+                 retry_failed=False, pdf_executor=None):
         from .cn_text_store import TextStore
 
         self.root = root
@@ -112,7 +115,9 @@ class Capture:
         self.prior = prior
         self.texts = TextStore(text_store or root.parent / "texts")
         self.retry_failed = retry_failed
+        self.pdf_executor = pdf_executor
         self._next_request = {}
+        self._host_cooldown = {}
         self._lock = threading.Lock()
 
     def raw(self, data: bytes, extension: str) -> dict:
@@ -139,12 +144,16 @@ class Capture:
             return False
         original = self.texts.original(receipt["raw_hash"]) if receipt.get("raw_hash") else None
         if original:
-            if original["parse_status"] != "ok":
+            if original["parse_status"] not in {"ok", "partial"}:
                 return False
             try:
                 body = self.texts.read(original["body_hash"])
             except (OSError, ValueError):
                 return False
+            if original["parse_status"] == "partial":
+                from .cn_text_store import readable_pdf_ranges
+
+                return not self.retry_failed and bool(readable_pdf_ranges(body, original))
             if not title:
                 return True
             from .cn_text_store import text_quality
@@ -158,22 +167,55 @@ class Capture:
 
     def _pace(self, url):
         host = urlsplit(url).hostname
-        with self._lock:
-            now_mono = time.monotonic()
-            start = max(now_mono, self._next_request.get(host, now_mono))
-            self._next_request[host] = start + self.interval
-        if start > now_mono:
+        while True:
+            with self._lock:
+                now_mono = time.monotonic()
+                start = max(self._next_request.get(host, now_mono), self._host_cooldown.get(host, now_mono))
+                if start <= now_mono:
+                    self._next_request[host] = now_mono + self.interval
+                    return
             time.sleep(start - now_mono)
 
-    def fetch(self, source: str, url: str, extension="html", *, data=None, document_title="") -> dict:
-        request_key = sha(json.dumps([VERSION, url, data], sort_keys=True).encode())
+    def pdf_response(self, response):
+        chunks = response.iter_content(chunk_size=1024 * 1024)
+        memory = bytearray()
+        for chunk in chunks:
+            memory.extend(chunk)
+            if len(memory) >= 8 * 1024 * 1024:
+                if not memory.startswith(b"%PDF-"):
+                    raise ValueError("invalid_pdf_response")
+                with tempfile.TemporaryDirectory(prefix="kurumi-pdf-") as spill:
+                    path = Path(spill) / "document.pdf"
+                    with path.open("wb") as stream:
+                        stream.write(memory)
+                        for chunk in chunks:
+                            stream.write(chunk)
+                    return {"raw_ref": None, **self.register_pdf(path)}
+        if not memory.startswith(b"%PDF-"):
+            raise ValueError("invalid_pdf_response")
+        return {"raw_ref": None, **self.register_pdf(bytes(memory))}
+
+    def register_pdf(self, payload):
+        if self.pdf_executor is None:
+            return self.texts.register_pdf(payload)
+        from .cn_text_store import register_captured_pdf
+
+        return self.pdf_executor.submit(register_captured_pdf, self.texts.root, payload).result()
+
+    def fetch(self, source: str, url: str, extension="html", *, data=None, document=None, params=None,
+              json_data=None, referer=None) -> dict:
+        document_title = document["title"] if document else ""
+        request_identity = [VERSION, url, data]
+        if params is not None or json_data is not None:
+            request_identity.extend((params, json_data))
+        request_key = sha(json.dumps(request_identity, sort_keys=True).encode())
         relative = Path("requests") / source / request_key[:2] / (request_key + ".json")
         path = self.root / relative
         previous = read_json(path) if path.is_file() else None
         if previous:
             if self.reusable(previous, document_title):
                 return previous
-            if not self.retry_failed and (previous["query_status"] != "ok" or previous.get("raw_media") == "pdf") and (
+            if not self.retry_failed and (previous["query_status"] != "ok" or previous.get("raw_media")) and (
                 datetime.now(UTC) - datetime.fromisoformat(previous["retrieved_at"]) < timedelta(minutes=30)
             ):
                 return previous
@@ -183,40 +225,69 @@ class Capture:
                 old["raw_ref"] = str((self.prior / old["raw_ref"]).resolve())
             if self.reusable(old, document_title):
                 return old
-        receipt = {"source": source, "url": url, "parameters": data, "retrieved_at": now()}
+        parameters = data if data is not None else params if params is not None else json_data
+        receipt = {"source": source, "url": url, "parameters": parameters, "retrieved_at": now()}
         if previous and previous.get("raw_ref"):
             receipt["previous_raw_ref"] = previous["raw_ref"]
         for attempt in range(2):
             self._pace(url)
             try:
                 # Same transport and archive as cn_disclosures. Keep retries bounded for broad acquisition.
-                response = (requests.get(url, timeout=(8, 22)) if source == NBS_SOURCE
-                            else _session().request("POST" if data is not None else "GET", url,
-                                                    data=data, timeout=(8, 22)))
-                response.raise_for_status()
-                if extension == "pdf" and not response.content.startswith(b"%PDF-"):
-                    raise ValueError("invalid_pdf_response")
-                if extension == "json" and not isinstance(response.json(), dict):
-                    raise ValueError("invalid_json_response")
+                transport = _session() if source != NBS_SOURCE else requests
+                with transport.request("POST" if data is not None or json_data is not None else "GET", url,
+                                       data=data, params=params, json=json_data,
+                                       headers={"Referer": referer} if referer else None,
+                                       stream=extension == "pdf", timeout=(8, 22)) as response:
+                    response.raise_for_status()
+                    resolved_url = response.url
+                    challenge = False
+                    if extension == "pdf":
+                        stored = self.pdf_response(response)
+                    else:
+                        payload = response.content
+                        expected = {"json": dict, "json-list": list}.get(extension)
+                        decoded = response.json() if expected is not None else None
+                        if expected is not None and not isinstance(decoded, expected):
+                            raise ValueError("invalid_json_response")
+                        challenge = source == NBS_SOURCE and b"Please enable JavaScript and refresh the page." in payload
+                        if document is not None:
+                            from .cn_text_corpus import parsed_html
+
+                            digest = sha(payload)
+                            stored = {"raw_ref": None, "raw_hash": digest, "raw_media": extension,
+                                      "raw_bytes": len(payload)}
+                            if not challenge:
+                                if extension == "json":
+                                    article = decoded
+                                    if (str(article.get("nsid")) != str(document["source_doc_id"])
+                                            or article.get("pubtime") != document["published_raw"]
+                                            or not isinstance(article.get("content"), str)):
+                                        raise ValueError("mobile_article_identity_mismatch")
+                                    payload = ("<div class='tc_con'>" + article["content"] + "</div>").encode()
+                                parsed_html(document, self, stored | {"retrieved_at": receipt["retrieved_at"]},
+                                            payload=payload)
+                        else:
+                            stored = self.raw(payload, "json" if extension == "json-list" else extension)
             except (requests.RequestException, ValueError) as exc:
-                reason = _failure(exc) if isinstance(exc, requests.RequestException) else type(exc).__name__
+                reason = _failure(exc) if isinstance(exc, requests.RequestException) else (
+                    str(exc) if str(exc) in {"invalid_pdf_response", "invalid_json_response",
+                                           "mobile_article_identity_mismatch"} else type(exc).__name__)
                 status = exc.response.status_code if isinstance(exc, requests.HTTPError) else None
                 receipt.update(query_status="permission_denied" if status in (401, 403) else "failed",
                                failure_reason=reason, retrieved_at=now())
                 if status == 429:
                     retry = response.headers.get("Retry-After", "")
                     with self._lock:
-                        self._next_request[urlsplit(url).hostname] = time.monotonic() + (
-                            min(int(retry), 120) if retry.isdecimal() else 30)
+                        self._host_cooldown[urlsplit(url).hostname] = time.monotonic() + (
+                            int(retry) if retry.isdecimal() else 30)
                     break
                 if status and status < 500:
                     break
                 if attempt == 0:
                     time.sleep(1)
                 continue
-            challenge = source == NBS_SOURCE and b"Please enable JavaScript and refresh the page." in response.content
             receipt.update(query_status="failed" if challenge else "ok", retrieved_at=now(),
-                           response_url=response.url, **self.raw(response.content, extension))
+                           response_url=resolved_url, **stored)
             if challenge:
                 receipt["failure_reason"] = "publisher_javascript_gate"
             break
@@ -406,42 +477,116 @@ def paper_scope(capture, day, sections=PAPER_SECTION):
     return result
 
 
+def stcn_boards(root):
+    boards = []
+    for board in root.select("#listWrap .area"):
+        label = board.select_one("h2 a[href]")
+        if label:
+            boards.append((label.get_text(" ", strip=True), board.select("li a[href]")))
+    if not boards:
+        # Both the dated modern edition and the legacy navigation list articles after each board label.
+        for link in root.select("#webtree a[href]"):
+            href, label = link["href"], link.get_text(" ", strip=True)
+            if re.fullmatch(r"(?:\./)?node_(?:[A-Z])?\d+\.html?", href) and re.match(r"第[A-Z]\d{3}版", label):
+                boards.append((label, []))
+            elif boards and re.search(r"(?:^|/)content_\d+\.html?$", href):
+                boards[-1][1].append(link)
+    return boards
+
+
 def stcn_scope(capture, day, sections=STCN_SECTION):
-    """The legacy edition index already lists the articles under each original board."""
-    base = f"https://epaper.stcn.com/paper/zqsb/html/{day:%Y-%m}/{day:%d}/"
+    legacy = f"https://epaper.stcn.com/paper/zqsb/html/{day:%Y-%m}/{day:%d}/node_2.htm"
+    modern = f"https://epaper.stcn.com/col/{day:%Y%m}/{day:%d}/node_A001.html"
     key = f"sections-{day}-{sha(sections.pattern.encode())[:8]}"
     path = capture.scope(STCN_SOURCE, key)
     if path.is_file() and (saved := read_json(path))["pagination_complete"]:
         return saved
-    front = capture.fetch(STCN_SOURCE, base + "node_2.htm")
+    receipts = []
+    boards = []
+    for target in ((modern, legacy) if day.year >= 2023 else (legacy,)):
+        front = capture.fetch(STCN_SOURCE, target)
+        receipts.append(front)
+        if front["query_status"] == "ok":
+            boards = stcn_boards(soup(capture, front))
+            if boards:
+                break
     records = {}
-    complete = False
-    reason = front.get("failure_reason")
-    if front["query_status"] == "ok":
-        boards = soup(capture, front).select("#listWrap .area")
-        complete = bool(boards)
-        reason = None if boards else "edition_navigation_missing"
-        for board in boards:
-            label = board.select_one("h2 a[href]")
-            if label is None:
-                complete, reason = False, "board_label_missing"
+    complete = bool(boards)
+    reason = None if boards else front.get("failure_reason") or "edition_navigation_missing"
+    dated_prefixes = (f"/con/{day:%Y%m}/{day:%d}/", urlsplit(legacy).path.rsplit("/", 1)[0] + "/")
+    for title, links in boards:
+        if not sections.search(re.sub(r"\s+", "", title)):
+            continue
+        count = 0
+        for article in links:
+            link = urljoin(target, article["href"])
+            location = urlsplit(link)
+            if (location.hostname != "epaper.stcn.com" or not location.path.startswith(dated_prefixes)
+                    or not re.search(r"/content_\d+\.html?$", location.path) or not article.get_text(strip=True)):
                 continue
-            title = label.get_text(" ", strip=True)
-            if not sections.search(re.sub(r"\s+", "", title)):
-                continue
-            articles = [a for a in board.select("li a[href]")
-                        if re.fullmatch(r"content_\d+\.htm", a["href"]) and a.get_text(strip=True)]
-            if not articles:
-                complete, reason = False, "board_article_links_missing"
-            for article in articles:
-                link = urljoin(base, article["href"])
-                records[link] = dict(kind="news", provider=STCN_SOURCE, publisher="证券时报",
-                    source_doc_id=urlsplit(link).path, source_url=link,
-                    title=article.get_text(" ", strip=True), section=title,
-                    published_raw=day.isoformat(), time_evidence="dated original Securities Times edition",
-                    index_ref=front["raw_ref"], index_hash=front["raw_hash"], retrieved_at=front["retrieved_at"])
+            records[link] = dict(kind="news", provider=STCN_SOURCE, publisher="证券时报",
+                source_doc_id=location.path, source_url=link,
+                title=article.get_text(" ", strip=True), section=title,
+                published_raw=day.isoformat(), time_evidence="dated original Securities Times edition",
+                index_ref=front["raw_ref"], index_hash=front["raw_hash"], retrieved_at=front["retrieved_at"])
+            count += 1
+        if not count:
+            complete, reason = False, "board_article_links_missing"
     status = ("ok" if records else "empty") if complete else ("partial" if records else "failed")
-    result = scope_row(STCN_SOURCE, "news", key, day, day, status, [front], list(records.values()),
+    result = scope_row(STCN_SOURCE, "news", key, day, day, status, receipts, list(records.values()),
+                       complete=complete, reason=reason)
+    write_json(path, result)
+    return result
+
+
+def stcn_mobile_scope(capture, day, sections=STCN_SECTION):
+    key = f"mobile-sections-{day}-{sha(sections.pattern.encode())[:8]}"
+    path = capture.scope(STCN_SOURCE, key)
+    if path.is_file() and (saved := read_json(path))["pagination_complete"]:
+        return saved
+    archive = capture.fetch(STCN_SOURCE, f"{STCN_MOBILE}date/{day:%Y-%m}.json", "json-list")
+    receipts = [archive]
+    published = json.loads(capture.read(archive)) if archive["query_status"] == "ok" else None
+    records = {}
+    reason = None
+    if published and day.isoformat() not in published and all(
+            isinstance(value, str) and value.startswith(f"{day:%Y-%m}-") for value in published):
+        complete = True
+    else:
+        front = capture.fetch(STCN_SOURCE, f"{STCN_MOBILE}{day}/allpages.json", "json-list")
+        receipts.append(front)
+        boards = json.loads(capture.read(front)) if front["query_status"] == "ok" else []
+        complete = bool(boards) and all(b.get("pagedate") == str(day) for b in boards)
+        reason = None if complete else front.get("failure_reason") or "edition_navigation_missing"
+        groups = {}
+        for i, board in enumerate(boards):
+            label = f"第{board.get('pagenumber', '')}版{board.get('pagename', '')}"
+            if board.get("pagedate") == str(day) and sections.search(re.sub(r"\s+", "", label)):
+                groups.setdefault(i // 100 + 1, set()).add(board["pageid"])
+        for page, wanted in groups.items():
+            index = capture.fetch(STCN_SOURCE, f"{STCN_MOBILE}{day}/page_{page}.json", "json-list")
+            receipts.append(index)
+            observed = set()
+            if index["query_status"] == "ok":
+                for board in json.loads(capture.read(index)):
+                    if board.get("pageid") not in wanted or board.get("pagedate") != str(day):
+                        continue
+                    for item in board.get("list") or ():
+                        identifier = str(item.get("nsid") or "")
+                        title = (item.get("title") or "").strip()
+                        if (not identifier.isdecimal() or not title or item.get("pubtime") != str(day)
+                                or item.get("url") != f"{day}/{identifier}.json"):
+                            continue
+                        observed.add(board["pageid"])
+                        records[identifier] = dict(kind="news", provider=STCN_SOURCE, publisher="证券时报",
+                            source_doc_id=identifier, source_url=STCN_MOBILE + item["url"], title=title,
+                            published_raw=day.isoformat(), time_evidence="official dated mobile edition and article ID",
+                            section=f"第{board['pagenumber']}版{board['pagename']}", index_ref=index["raw_ref"],
+                            index_hash=index["raw_hash"], retrieved_at=index["retrieved_at"])
+            if observed != wanted:
+                complete, reason = False, index.get("failure_reason") or "board_article_links_missing"
+    status = ("ok" if records else "empty") if complete else ("partial" if records else "failed")
+    result = scope_row(STCN_SOURCE, "news", key, day, day, status, receipts, list(records.values()),
                        complete=complete, reason=reason)
     write_json(path, result)
     return result
@@ -450,7 +595,7 @@ def stcn_scope(capture, day, sections=STCN_SECTION):
 def other_paper_scope(capture, day, sections, source):
     if source == CS_SOURCE:
         base = f"https://epaper.cs.com.cn/zgzqb/html/{day:%Y-%m}/{day:%d}/"
-        entry, publisher = "nbs.D110000zgzqb_A01.htm", "中国证券报"
+        entry, publisher = "node_tc.htm", "中国证券报"
         board_pattern = re.compile(r"nbs\.D110000zgzqb_([A-Z]\d+)\.htm$")
         title_pattern = re.compile(r"nw\.D110000zgzqb_\d{8}_\d+-([A-Z]\d+)\.htm$")
     else:
@@ -570,7 +715,8 @@ def body_receipt(capture, row, source):
             if capture.reusable(saved, title):
                 write_json(path, saved)
                 return saved
-    receipt = capture.fetch(source, url, "pdf" if row["kind"] == "announcement" else "html", document_title=title)
+    extension = "pdf" if row["kind"] == "announcement" else "json" if url.startswith(STCN_MOBILE) else "html"
+    receipt = capture.fetch(source, url, extension, document=row)
     write_json(path, receipt)
     return receipt
 
@@ -626,7 +772,9 @@ def acquisition_main():
     parser.add_argument("--body-title")
     parser.add_argument("--max-pdf-kib", type=int)
     parser.add_argument("--text-store", type=Path)
+    parser.add_argument("--retry-failed", action="store_true", help="Revisit unresolved fetch or parse results")
     parser.add_argument("--sections")
+    parser.add_argument("--mobile-editions", action="store_true", help="Use the Securities Times official mobile archive")
     parser.add_argument("--dates", type=Path, help="Optional explicit archive-edition date list")
     parser.add_argument("--parallel-scopes", type=int, choices=range(1, 9), default=1)
     parser.add_argument("--interleave-years", action="store_true", help="Visit every year before advancing within each year")
@@ -635,9 +783,9 @@ def acquisition_main():
         parser.error("use a valid interval and nonempty date range")
     if args.directory_bodies and (args.source != CNINFO or args.skip_bodies):
         parser.error("directory-bodies requires CNINFO and connects completed partitions to original files")
-    capture = Capture(args.capture, args.interval, args.prior_capture, text_store=args.text_store)
-    title_filter = re.compile(args.body_title) if args.body_title else (
-        SIGNIFICANT_ANNOUNCEMENT if args.directory_bodies else None)
+    capture = Capture(args.capture, args.interval, args.prior_capture, text_store=args.text_store,
+                      retry_failed=args.retry_failed)
+    title_filter = re.compile(args.body_title) if args.body_title else None
     if args.source == NBS_SOURCE:
         scopes = nbs_scopes(capture, args.start, args.end, args.workers)
     elif args.source in (PAPER_SOURCE, STCN_SOURCE, CS_SOURCE, ZQRB_SOURCE):
@@ -656,7 +804,8 @@ def acquisition_main():
             if args.source == PAPER_SOURCE:
                 return paper_scope(capture, day, sections)
             if args.source == STCN_SOURCE:
-                return stcn_scope(capture, day, sections)
+                directory = stcn_mobile_scope if args.mobile_editions else stcn_scope
+                return directory(capture, day, sections)
             return other_paper_scope(capture, day, sections, args.source)
     elif args.directory_bodies:
         entries = []

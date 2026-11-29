@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 from collections import Counter, defaultdict
 from datetime import date
@@ -15,6 +16,7 @@ from kurumi.cn_text_corpus import IdentityHistory, NativeBudget
 from kurumi.cn_text_facts import company_facts, normal_literal, policy_template
 from kurumi.cn_text_index import LOOKBACK
 from kurumi.cn_text_sources import read_json, write_json
+from kurumi.cn_text_store import TextStore, readable_pdf_ranges
 from kurumi.karpo_numeric import KarpoNumericEncoder
 from kurumi.numeric_loader import NumericDataset
 from kurumi.text_dataset import NumericTextDataset
@@ -36,15 +38,42 @@ def corpus_rows(con, directory, *, original_ids=None, hashes=None):
     """, [list(values)]).to_arrow_table().to_pylist()
 
 
-def review(con, numeric, before, after, checkpoint, *, examples=None):
+def restore_anchors(body, labels):
+    original = as_text(body)
+    by_length = defaultdict(set)
+    for item in labels:
+        by_length[item["character_count"]].add(item["sha256"])
+    result = {}
+    for size, expected in by_length.items():
+        for offset in range(len(original) - size + 1):
+            text = original[offset:offset + size]
+            digest = hashlib.sha256(text.encode()).hexdigest()
+            if digest in expected:
+                result[digest] = text
+                expected.remove(digest)
+                if not expected:
+                    break
+        if expected:
+            raise ValueError("A fixed literal anchor is absent from the verified baseline text")
+    return [result[item["sha256"]] for item in labels]
+
+
+def review(con, numeric, before, after, checkpoint, *, examples=None, fixed_statistics=None):
     import torch
 
     torch.set_num_threads(1)
-    historical = read_json(before / "evidence-comparison.json")
-    pairs = historical["review"]
+    if fixed_statistics:
+        historical = read_json(fixed_statistics)["fixed_basis"]
+        pairs = historical["pairs"]
+        before_key = "raw_hash"
+        documents = corpus_rows(con, before, hashes={p["original_sha256"] for p in pairs})
+    else:
+        historical = read_json(before / "evidence-comparison.json")
+        pairs = historical["review"]
+        before_key = "doc_version_id"
+        documents = corpus_rows(con, before, original_ids={p["doc_version_id"] for p in pairs})
     identity = IdentityHistory(con, numeric)
-    before_rows = {r["doc_version_id"]: r for r in corpus_rows(con, before,
-                  original_ids={p["doc_version_id"] for p in pairs})}
+    before_rows = {row[before_key]: row for row in documents}
     before_bodies = dict(document_bodies(before, {r["body_owner_ref"] for r in before_rows.values()}))
     after_rows = defaultdict(list)
     for row in corpus_rows(con, after, hashes={p["original_sha256"] for p in pairs}):
@@ -56,6 +85,8 @@ def review(con, numeric, before, after, checkpoint, *, examples=None):
     loader_after = NumericTextDataset(numeric_loader, after)
     encoder = KarpoNumericEncoder.from_checkpoint(checkpoint)
     budget = NativeBudget(checkpoint)
+    store_path = loader_after.manifest.get("body_store")
+    text_store = TextStore(after / store_path) if store_path else None
     inputs = {}
     fact_density = defaultdict(Counter)
     actual_after_facts = {}
@@ -112,39 +143,54 @@ def review(con, numeric, before, after, checkpoint, *, examples=None):
     example_rows = []
     for pair in pairs:
         sid, key, mode = (pair[k] for k in ("sample_id", "doc_version_id", "modality"))
-        previous = before_rows[key]
+        previous = before_rows[pair["original_sha256"] if fixed_statistics else key]
         instrument = sid.split("|")[1]
         asof = date.fromisoformat(sid.rsplit("|", 1)[1])
-        name = identity.name_at(instrument, previous["published_local_day"])
-        anchors = independent_anchors(previous, before_bodies[previous["body_owner_ref"]], name)
-        anchors = [a for a in anchors if (instrument, normal_literal(a)) not in seen]
-        seen.update((instrument, normal_literal(a)) for a in anchors)
-        if len(anchors) != pair["anchors"]:
-            raise AssertionError(f"Historical reference anchors changed for {key}")
+        previous_body = before_bodies[previous["body_owner_ref"]]
+        if fixed_statistics:
+            anchors = restore_anchors(previous_body, pair["anchors"])
+        else:
+            name = identity.name_at(instrument, previous["published_local_day"])
+            anchors = independent_anchors(previous, previous_body, name)
+            anchors = [a for a in anchors if (instrument, normal_literal(a)) not in seen]
+            seen.update((instrument, normal_literal(a)) for a in anchors)
+            if len(anchors) != pair["anchors"]:
+                raise AssertionError(f"Historical reference anchors changed for {key}")
         left, right, audit, base, old_tokens, new_tokens = inputs[sid]
         source_docs = after_rows[pair["original_sha256"]]
         allowed = [d for d in source_docs if d["available_at"] and d["available_at"] <= audit["asof_utc"]
                    and 0 <= (asof-d["published_local_day"]).days < LOOKBACK[
                        "company_news" if d["kind"] == "news" else d["document_class"]]]
         safe_bodies = [after_bodies[d["body_owner_ref"]] for d in source_docs]
-        eligible_bodies = [after_bodies[d["body_owner_ref"]] for d in source_docs if d["parse_status"] == "ok"]
+        readable = {}
+        for doc, body in zip(source_docs, safe_bodies, strict=True):
+            spans = [(0, len(body), 1)] if doc["parse_status"] == "ok" else ()
+            if doc["parse_status"] == "partial" and text_store and (receipt := text_store.original(doc["raw_hash"])):
+                spans = readable_pdf_ranges(body, receipt)
+            readable[doc["doc_version_id"]] = spans
+        eligible_bodies = [body[lo:hi] for doc, body in zip(source_docs, safe_bodies, strict=True)
+                           for lo, hi, _ in readable[doc["doc_version_id"]]]
         attributed = []
         linked_bodies = []
         timed_bodies = []
         for d in allowed:
-            if d["parse_status"] != "ok":
+            spans = readable[d["doc_version_id"]]
+            if not spans:
                 continue
             row = d | {"symbol": d["source_symbol"], "exchange": d["source_exchange"], "section": d["source_section"]}
             body = after_bodies[d["body_owner_ref"]]
-            timed_bodies.append(body)
-            links = identity.associate(row, body, d["published_local_day"])
+            eligible = [body[lo:hi] for lo, hi, _ in spans]
+            timed_bodies.extend(eligible)
+            links = identity.associate(row, body if d["parse_status"] == "ok" else "", d["published_local_day"])
+            if d["parse_status"] == "partial":
+                row["_readable_ranges"] = spans
             resolved = any(link[:2] == ("instrument", instrument) for link in links)
             for (candidate, _), spans in company_facts(row, body, identity, d["published_local_day"], links).items():
                 if candidate == instrument:
                     attributed.extend(s[-1] for s in spans)
                     resolved = True
             if resolved:
-                linked_bodies.append(body)
+                linked_bodies.extend(eligible)
         issuer = identity.issuers[instrument]
         packaged = [d["input_text"] for d in allowed if d["evidence_issuer_id"] == issuer and d["input_text"]]
         left_text = as_text("\n".join((*left["news"], *left["announcements"])))
@@ -180,7 +226,7 @@ def review(con, numeric, before, after, checkpoint, *, examples=None):
         trace["before_empty_recovered"] = int(not left[channel] and trace["after_same_channel"] > 0)
         totals[mode].update(trace)
         rows.append(dict(sample_id=sid, original_sha256=pair["original_sha256"], modality=mode,
-                         source=pair["source"], split=audit["split"], **trace))
+                         source=previous["provider"], split=audit["split"], **trace))
         if examples and mode == "news" and (not left[channel] or not right[channel]):
             example_rows.append(dict(sample_id=sid, original_sha256=pair["original_sha256"], title=previous["title"],
                                      labels=anchors, before=left[channel], after=right[channel], trace=dict(trace),
@@ -188,7 +234,8 @@ def review(con, numeric, before, after, checkpoint, *, examples=None):
     if examples:
         write_json(examples, example_rows)
     token_buckets = {k: [value[part] for value in inputs.values()] for k, part in (("base", 3), ("before", 4), ("after", 5))}
-    return dict(seed=historical["seed"], pairs=historical["pairs"], unique_samples=len(ids), modalities=dict(totals),
+    return dict(seed=historical["seed"], pairs=dict(Counter(p["modality"] for p in pairs)), unique_samples=len(ids),
+                modalities=dict(totals),
                 literal_loss_reasons=dict(reasons), review=rows, actual_selected_fact_counts=dict(fact_density),
                 native_tokens={k: quantiles(v) for k, v in token_buckets.items()},
                 native_marginal={k: dict(sum=sum(v), **quantiles(v)) for k, v in (
@@ -201,10 +248,12 @@ def main():
     for name in ("numeric", "before", "after", "tokenizer", "cache", "output"):
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--examples", type=Path)
+    parser.add_argument("--fixed-statistics", type=Path, help="Prior publication statistics with frozen anchor digests")
     parser.add_argument("--cpu", action="store_true")
     args = parser.parse_args()
     with duckdb.connect(config={"threads": 2, "memory_limit": "1600MB"}) as con:
-        data = review(con, args.numeric, args.before, args.after, args.tokenizer, examples=args.examples)
+        data = review(con, args.numeric, args.before, args.after, args.tokenizer, examples=args.examples,
+                      fixed_statistics=args.fixed_statistics)
         write_json(args.output, data)
         if args.cpu:
             ids = benchmark_ids(con, args.numeric, args.before)

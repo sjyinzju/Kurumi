@@ -10,7 +10,7 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-from .cn_text_sources import atomic, read_json, sha, write_json
+from .cn_text_sources import atomic, file_hash, read_json, sha, write_json
 
 PDF_TEXT_VERSION = "pdf-all-pages-text.v2"
 PDF_LOCK = threading.Lock()  # PyMuPDF extraction must not run concurrently in capture threads.
@@ -48,6 +48,28 @@ def clean_pages(pages):
     return "\f".join(output)
 
 
+def readable_pdf_ranges(body, receipt):
+    """Return contiguous, page-aligned ranges certified by a partial PDF receipt."""
+    pages = body.split("\f")
+    uncertain = receipt.get("unverified_pages") or ()
+    if (receipt.get("raw_media") != "pdf" or receipt.get("pages") != len(pages) or not uncertain
+            or any(type(number) is not int or not 1 <= number <= len(pages) for number in uncertain)):
+        return ()
+    blocked = set(uncertain)
+    ranges = []
+    offset = start = 0
+    first = 1
+    for number, page in enumerate(pages, 1):
+        if number in blocked:
+            if first < number:
+                ranges.append((start, offset - 1, first))
+            start, first = offset + len(page) + 1, number + 1
+        offset += len(page) + 1
+    if first <= len(pages):
+        ranges.append((start, len(body), first))
+    return tuple((lo, hi, page) for lo, hi, page in ranges if hi > lo)
+
+
 def ocr_page(page, command):
     pixmap = page.get_pixmap(dpi=175, alpha=False)
     result = subprocess.run(command, input=pixmap.tobytes("png"), capture_output=True,
@@ -60,8 +82,11 @@ def extract_pdf(payload, *, cached=None, ocr=None):
     import pymupdf
 
     try:
+        # Page-level warnings remain in the receipt. Avoid duplicating them in acquisition logs.
+        pymupdf.TOOLS.mupdf_display_errors(False)
         pymupdf.TOOLS.mupdf_warnings(reset=True)
-        with pymupdf.open(stream=payload, filetype="pdf") as document:
+        opened = pymupdf.open(payload) if isinstance(payload, Path) else pymupdf.open(stream=payload, filetype="pdf")
+        with opened as document:
             if document.needs_pass or not document.page_count:
                 return "", "pdf_parse_failed", {"failure_reason": "encrypted_or_empty_pdf"}
             prior = cached.split("\f") if cached else []
@@ -139,10 +164,14 @@ class TextStore:
         return None
 
     def register_pdf(self, payload, *, cached=None, ocr=None, raw_file_state="not_retained"):
-        digest = sha(payload)
+        if isinstance(payload, Path):
+            digest, size = file_hash(payload), payload.stat().st_size
+        else:
+            digest, size = sha(payload), len(payload)
         with PDF_LOCK:
             previous = self.original(digest)
-            if previous and previous["parse_status"] == "ok":
+            if previous and (previous["parse_status"] == "ok" or
+                             previous["parse_status"] == "partial" and ocr is None):
                 try:
                     self.read(previous["body_hash"])
                 except (OSError, ValueError):
@@ -150,7 +179,7 @@ class TextStore:
                 else:
                     return previous
             body, status, evidence = extract_pdf(payload, cached=cached, ocr=ocr)
-        receipt = dict(evidence, raw_hash=digest, raw_bytes=len(payload), raw_media="pdf",
+        receipt = dict(evidence, raw_hash=digest, raw_bytes=size, raw_media="pdf",
                        raw_file_state=raw_file_state, parser=PDF_TEXT_VERSION, parse_status=status,
                        body_hash=self.put(body) if status in {"ok", "partial"} else None)
         if receipt["body_hash"]:
@@ -158,11 +187,24 @@ class TextStore:
         write_json(self.original_path(digest), receipt)
         return receipt
 
-    def register_html(self, raw_hash, body, status, parser, metadata):
-        receipt = dict(raw_hash=raw_hash, raw_media="html", raw_file_state="source_archive",
+    def register_html(self, raw_hash, body, status, parser, metadata, *,
+                      raw_file_state="source_archive", raw_media="html"):
+        previous = self.original(raw_hash)
+        if previous and previous["parse_status"] == "ok" and previous["parser"] == parser:
+            try:
+                self.read(previous["body_hash"])
+            except (OSError, ValueError):
+                pass
+            else:
+                return previous
+        receipt = dict(raw_hash=raw_hash, raw_media=raw_media, raw_file_state=raw_file_state,
                        parser=parser, parse_status=status, metadata=metadata,
                        body_hash=self.put(body) if status in {"ok", "partial"} else None)
         if receipt["body_hash"]:
             self.read(receipt["body_hash"])
         write_json(self.original_path(raw_hash), receipt)
         return receipt
+
+
+def register_captured_pdf(root, payload):
+    return TextStore(root).register_pdf(payload)

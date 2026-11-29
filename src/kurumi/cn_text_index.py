@@ -199,7 +199,7 @@ def collected_rows(scopes, capture, project, external, news_start):
     if project and external:
         for row in legacy_receipts(project, external):
             key = source_key(row)
-            if key not in rows or not rows[key].get("raw_ref"):
+            if key not in rows or not rows[key].get("raw_hash"):
                 fresh = rows.get(key, {})
                 rows[key] = row | {field: value for field, value in fresh.items()
                                    if value is not None and field != "_body_receipt"} | {
@@ -220,11 +220,12 @@ def prior_release_only(con, previous, rows, capture):
     existing = {(source_key(row), row.get("raw_hash")) for row in rows if row.get("raw_hash")}
     previous_glob = glob_table(previous, "documents")
     records = con.execute("""
-        SELECT doc_version_id,body_owner_ref,body_hash,raw_ref,raw_hash,provider,publisher,kind,title,
+        SELECT doc_version_id,body_owner_ref,body_hash,raw_ref,raw_hash,provider,publisher,kind,title,parse_status,
                source_doc_id,source_url,published_raw,time_evidence,time_precision,
                source_symbol AS symbol,source_org_id AS org_id,source_exchange AS exchange,
                source_section AS section,index_ref,index_hash,retrieved_at,directory_member,in_round_capture
-        FROM read_parquet(?,hive_partitioning=false) WHERE doc_version_id=original_version_id AND parse_status='ok'
+        FROM read_parquet(?,hive_partitioning=false) WHERE doc_version_id=original_version_id
+            AND parse_status IN ('ok', 'partial')
     """, [previous_glob]).to_arrow_table().to_pylist()
     missing = [row for row in records if row["raw_hash"] and (source_key(row), row["raw_hash"]) not in existing]
     if not missing:
@@ -239,6 +240,8 @@ def prior_release_only(con, previous, rows, capture):
         previous_manifest = read_json(previous / "manifest.json")
         for row in legacy:
             digest = row["raw_hash"]
+            if row["parse_status"] == "partial":
+                raise ValueError(f"Partial archived original lacks its page receipt: {row['doc_version_id']}")
             body = (TextStore(previous / previous_manifest["body_store"]).read(row["body_hash"])
                     if previous_manifest.get("body_store") else body_rows[row["body_owner_ref"]])
             if not body or sha(body.encode()) != row["body_hash"]:
@@ -286,7 +289,8 @@ class PartitionWriter:
 
 def model_evidence(row, body, body_hash, identity, day, relations, budget, cache, profile, rule_hash):
     signature = [rule_hash, budget.revision, profile, row["kind"], row["document_class"], row["raw_hash"],
-                 body_hash, row["title"], row.get("publisher"), row["provider"], row["published_raw"], relations]
+                 body_hash, row["title"], row.get("publisher"), row["provider"], row["published_raw"], relations,
+                 row.get("_readable_ranges")]
     key = sha(json.dumps(signature, ensure_ascii=False).encode())
     path = cache / "company-evidence" / key[:2] / (key + ".json")
     if path.is_file():
@@ -300,7 +304,7 @@ def model_evidence(row, body, body_hash, identity, day, relations, budget, cache
                 link[3] for link in relations if link[0] == "instrument" and link[1] == instrument)
             choices.append([issuer, identity.issuer_links(instrument, method),
                             block, spans, None, tokens, available, len(keys), keys])
-    if not choices:
+    if not choices and row.get("_readable_ranges") is None:
         background = [link for link in relations if link[0] in ("industry", "market")]
         if background and row["kind"] == "news":
             old = selected_text(row, body, sha(body.encode()), budget, cache)
@@ -325,11 +329,12 @@ def prepare_document(row, capture, known, cache, prior_cache, identity, budget, 
     day, _, available, _ = publication(row.get("published_raw"))
     if row["kind"] == "news" and row["provider"] != "NBS" and ANN_STYLE.search(body[:220]) and "特此公告" in body:
         row["kind"] = "announcement"
-    relations = identity.associate(row, body, day) if status == "ok" else []
+    usable = status == "ok" or bool(row.get("_readable_ranges"))
+    relations = identity.associate(row, body if status == "ok" else "", day) if usable else []
     row["document_class"] = document_class(row)
     body_hash = capture.texts.put(body) if status in {"ok", "partial"} else None
     choices = model_evidence(row, body, body_hash, identity, day, relations, budget, cache, profile, rule_hash) if (
-        status == "ok" and available
+        usable and available
     ) else []
     return row, body_hash, len(body), body if len(body) <= 8_000 else "", relations, choices
 
@@ -432,14 +437,14 @@ def normalize(con, numeric, capture, scopes, project, external, known, budget, c
             previous = prior_versions.get(version_group)
             supersedes = previous[0] if previous and available and previous[1] < available and (
                 version_group == doc_id or bool(CORRECTION.search(row["title"]))) else None
-            if available and status == "ok":
+            if available and (status == "ok" or choices):
                 prior_versions[version_group] = (version, available)
             thread = event_family(row["title"], issuer) if issuer and row["document_class"] == "event" else None
             earlier = prior_events.get(thread)
             prior_event = earlier[0] if earlier and available and earlier[1] < available and earlier[2] != doc_id and (
                 EVENT_UPDATE.search(row["title"])
             ) else None
-            if thread and available and status == "ok":
+            if thread and available and (status == "ok" or choices):
                 prior_events[thread] = (version, available, doc_id)
             duplicate_group, duplicate_method = duplicates.group(version, row["kind"], row["title"], snippet, relations, day)
             if body_hash and not snippet:
