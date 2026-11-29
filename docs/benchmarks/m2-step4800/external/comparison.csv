@@ -11,3 +11,8 @@ alphafin_test,AlphaFin-Test,1000,accuracy,0.483,0.477,0.601,0.124
 alphafin_test,AlphaFin-Test,1000,mcc,-0.021305145181024096,-0.0350334216531419,0.20185980486021016,0.23689322651335204
 alphafin_test,AlphaFin-Test,1000,nll,1.1105512955643257,1.0380208039247862,0.6768396918559716,-0.36118111206881465
 alphafin_test,AlphaFin-Test,1000,brier,0.36685618365387146,0.3552090935437399,0.23988584813530914,-0.11532324540843078
+pi_round2_full,PI Trading Arena,90,final_usd,816.38,836.02,978.24,142.22000000000003
+pi_round2_full,PI Trading Arena,90,return_pct,-18.36,-16.4,-2.18,14.219999999999999
+pi_round2_full,PI Trading Arena,90,max_drawdown_pct,-20.88,-20.48,-2.57,17.91
+pi_round2_full,PI Trading Arena,90,switches,43,46,4,-42
+pi_round2_full,PI Trading Arena,90,steps_in_cash,13,16,86,70

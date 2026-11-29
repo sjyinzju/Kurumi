@@ -3,7 +3,8 @@
   "completed_benchmarks": [
     "finben_bigdata",
     "finben_acl",
-    "alphafin_test"
+    "alphafin_test",
+    "pi_round2_full"
   ],
   "metrics": [
     {
@@ -125,6 +126,56 @@
       "m0": 0.36685618365387146,
       "m1": 0.3552090935437399,
       "m2_minus_m1": -0.11532324540843078
+    },
+    {
+      "benchmark_id": "pi_round2_full",
+      "benchmark": "PI Trading Arena",
+      "originals": 90,
+      "metric": "final_usd",
+      "m2_step4800": 978.24,
+      "m0": 816.38,
+      "m1": 836.02,
+      "m2_minus_m1": 142.22000000000003
+    },
+    {
+      "benchmark_id": "pi_round2_full",
+      "benchmark": "PI Trading Arena",
+      "originals": 90,
+      "metric": "return_pct",
+      "m2_step4800": -2.18,
+      "m0": -18.36,
+      "m1": -16.4,
+      "m2_minus_m1": 14.219999999999999
+    },
+    {
+      "benchmark_id": "pi_round2_full",
+      "benchmark": "PI Trading Arena",
+      "originals": 90,
+      "metric": "max_drawdown_pct",
+      "m2_step4800": -2.57,
+      "m0": -20.88,
+      "m1": -20.48,
+      "m2_minus_m1": 17.91
+    },
+    {
+      "benchmark_id": "pi_round2_full",
+      "benchmark": "PI Trading Arena",
+      "originals": 90,
+      "metric": "switches",
+      "m2_step4800": 4,
+      "m0": 43,
+      "m1": 46,
+      "m2_minus_m1": -42
+    },
+    {
+      "benchmark_id": "pi_round2_full",
+      "benchmark": "PI Trading Arena",
+      "originals": 90,
+      "metric": "steps_in_cash",
+      "m2_step4800": 86,
+      "m0": 13,
+      "m1": 16,
+      "m2_minus_m1": 70
     }
   ],
   "predicted_up_counts": [
@@ -153,5 +204,12 @@
       "m1": 737
     }
   ],
-  "pi_policy": {}
+  "pi_policy": {
+    "scenarios": 90,
+    "cash": 86,
+    "positions_changed": 4,
+    "max_choice_probability": 0.5517231076956074,
+    "below_choice_threshold": 86,
+    "below_regime_threshold": 0
+  }
 }

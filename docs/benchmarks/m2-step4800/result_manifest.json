@@ -9,7 +9,8 @@
     "external_benchmarks": [
       "finben_bigdata",
       "finben_acl",
-      "alphafin_test"
+      "alphafin_test",
+      "pi_round2_full"
     ],
     "external_manifest_complete": false
   },
@@ -20,17 +21,22 @@
     "external/alphafin_test/metrics.json": "c9a23f1934bfcfa734b05c76c00f94e0300fb73cc158c0ac565ac0fcf0411a31",
     "external/alphafin_test/predictions.parquet": "70ab9fe0279a210a0982a56f4cd9d43864fe18c77d5f0ed610787aa3c6f5ef24",
     "external/alphafin_test/responses.jsonl.gz": "c159fbfc62930a0aba9fef7b52f6f76f2095bbfac68d0b662877ef662821c9ea",
-    "external/comparison.csv": "20ffebc588c00a7b20b9aa5578f18904f6b0c56f76a9ccec01c793ba0afe8482",
-    "external/comparison.json": "f726eed8f578f4341a5a680d0d3fe9fad83252d859c1a325cd802cc13f93d66d",
+    "external/comparison.csv": "341cd3a5cc975f5d36ee3c29770d9c3f3cfdee4d8b98401a1b99b12a6ac19a13",
+    "external/comparison.json": "0f54c10b782fe73486c78e8df33c3be82e508bde555e1e6497ba76d559ced240",
     "external/finben_acl/metrics.json": "de38495d939205f139520887d2692cd7b64d40aa471248552eb9b3749da23db2",
     "external/finben_acl/predictions.parquet": "a657df02d3373e87155ad42c6c37e1ce3782141731e3b7a8815d9170fa6c0e6c",
     "external/finben_acl/responses.jsonl.gz": "8b708c2dabf145b494d46ce91c92f5ed4868f8f4884b55e752046341d9279158",
     "external/finben_bigdata/metrics.json": "c174b457026cb33c9424b4e15d56f97d88aaeb77a02bd165cef9c815484f9fed",
     "external/finben_bigdata/predictions.parquet": "1c2d4f273278bea698556551e44db71a8018563cc3be53686fa145365985c93f",
     "external/finben_bigdata/responses.jsonl.gz": "38d852f86f031c891b356981a7d1947313ba6eb8ca95c8ccc092c9352c589f4c",
-    "external/report.md": "46770d4007db339ab3ea8b535ff321fbf39fbb9e7ff7e0ad3ae8a567a1f68718",
+    "external/pi_round2_full/metrics.json": "12b6ae1315d08cfa056931c7dc49dba71332c81ef638c848477a4b83a06bb429",
+    "external/pi_round2_full/official_actions.csv": "23034ca166090b38817768b4fe6687bf863f71424b3a77e7d957ad1e35978f3b",
+    "external/pi_round2_full/official_equity.csv": "9a95a7f097ad3ecc8d9f2e90765a66f0868c911e9c29c8f8c7665e04ec13199b",
+    "external/pi_round2_full/responses.jsonl.gz": "7ce775390f9c6d7aed1109cb1285d4cf085e4c88f23fb726bef2d2bdf7cdb33b",
+    "external/pi_round2_full/summary.json": "6553c98e224217861df2242690730ff0361e2ab48e3a64053f2af21c52a83ad3",
+    "external/report.md": "171c0cd5fc45faf20dcfe72d4063910269ac512208fa909ad4130718f85bf663",
     "model_manifest.json": "d373fb6e811eeb6b33df96b28c939cbad3b3a0b988064b7b33f2c0a95d3760d4",
-    "report.md": "4acd3d6239b3bf5c58b79d76e090b8e5b3c63984b1c06e385612a6148b1d5835"
+    "report.md": "22dc6f24fabc8f6b4b7c2a432320813ea39504f2666ea8a9f120eb7bbe09c43d"
   },
   "ashare_reference_commit": "da7cd04c090768bd08dafab0a11070711402721d",
   "step2500_archive_commit": "ed8f96296348e1b5a874b30a8fcb054f9e68710c"
