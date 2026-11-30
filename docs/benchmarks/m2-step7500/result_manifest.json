@@ -9,7 +9,9 @@
   "coverage": {
     "calibration_originals": 0,
     "test_originals": 0,
-    "external_benchmarks": [],
+    "external_benchmarks": [
+      "finben_bigdata"
+    ],
     "first_ashare": true,
     "first_external": true,
     "external_closure": false,
@@ -25,8 +27,11 @@
     "cpu-closure/receipt.json": "e5d7ce6c839dc797223c6848be850e2f1fcedebebf8c4210f5d045ef5a7dc8a6",
     "execution-code.tar.gz": "8f74cfbb7835e1f70356840a456fdf8f08f76bb1fbce7eed1d6008b3cb15cb11",
     "execution.json": "d52ace4a01416038cb4d3bbbcab3ef295b819a97573ab72f5f70230fbc996924",
-    "external-comparison.csv": "3643eb6f630f28fbe41ea7ff5439d8e698f01748f20da699ec0e6b3f8b540fd3",
-    "external-comparison.json": "3df53733d7117b11bd51e960631316958a1252c70841cebb22936fabaaf7bf6e",
+    "external/finben_bigdata/metrics.json": "ac2f5ff077500d1a2c77b3dcc74f0fdd49a47555601574bbb4fe13f68236974f",
+    "external/finben_bigdata/predictions.parquet": "f17e276d91f48fab9556f4014f5831a7737045ab87f184a21db99fda315aec59",
+    "external/finben_bigdata/responses.jsonl.gz": "7098b8f74eb65e2ebe3f5b8fb347afad7b2a641d799fb1e598375018cce41e14",
+    "external-comparison.csv": "bd63fa28fa0976d06c7419a0bb5c325af45e24c51bd1e3441a3d291846d07214",
+    "external-comparison.json": "bb5dab6be2b6493f8ce5fedf7fd28aa2f52b9ab3a9699a124fa6cfc45457f55c",
     "first-ashare.json": "96c606caf7ac12242da99e0f5a2be4709747f40a3ff48b9324acb655e3516ffd",
     "first-external.json": "837fd019959da3f2b843f0e4bed9437eef83c55e8e0ea084777337ffc0ef13ea",
     "gb10-received.json": "ac903210f98a051a91b7ab64891665759f2539a0193e6fc9b278272e2a0bb496",
@@ -43,7 +48,7 @@
     "history/m1-pi_round2_full-metrics.json": "49c564b725c94c6e74c24b6b4bc460d342c4990e30b895a876ca41ce96e58937",
     "history/provenance.json": "df2835eae11f21a4ccb2fbdfef2b34afdb5e40ad5cf3e429170bef38b14b7cd2",
     "model_manifest.json": "b38294cf36cf33b6171b7b823e96f9d09ebab7781434d6f1f6bc7bc3f105394b",
-    "report.md": "664c8d9728680d2a88ede6a5571c0787f2a048e69ed4d7090db3507ca4d6b790"
+    "report.md": "f0a69dc99a6a2a3e73f1e0f2088126ab752ba7cfaf18d1ca672b467e707b3fb0"
   },
   "m0_m1_ashare_commit": "da7cd04c090768bd08dafab0a11070711402721d",
   "previous_complete_reports": {

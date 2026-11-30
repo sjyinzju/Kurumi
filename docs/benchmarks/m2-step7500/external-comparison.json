@@ -66,6 +66,22 @@
       "fn": 766
     },
     {
+      "benchmark_id": "finben_bigdata",
+      "benchmark": "BigData22",
+      "model": "m2_step7500",
+      "originals": 1472,
+      "actual_up": 813,
+      "predicted_up": 287,
+      "accuracy": 0.44429347826086957,
+      "mcc": -0.06039179843820514,
+      "nll": 0.8310914053928029,
+      "brier": 0.30560668468030977,
+      "tp": 141,
+      "tn": 513,
+      "fp": 146,
+      "fn": 672
+    },
+    {
       "benchmark_id": "finben_acl",
       "benchmark": "ACL18",
       "model": "m0",
