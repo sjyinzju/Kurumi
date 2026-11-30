@@ -4,10 +4,27 @@ from types import SimpleNamespace
 
 import pytest
 
+from kurumi import cn_text_sources
 from kurumi.cn_pit import LOCAL
 from kurumi.cn_text_facts import news_actors, periodic_table, substantive
 from kurumi.cn_text_index import Selector, index_samples
 from kurumi.cn_text_sources import STCN_MOBILE, stcn_mobile_scope
+
+
+def test_receipt_reader_retries_a_transient_windows_sharing_violation(monkeypatch):
+    responses = iter((PermissionError("sharing violation"), b'{"verified":true}'))
+
+    def read_bytes():
+        item = next(responses)
+        if isinstance(item, PermissionError):
+            raise item
+        return item
+
+    sleeps = []
+    monkeypatch.setattr(cn_text_sources, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(cn_text_sources, "time", SimpleNamespace(sleep=sleeps.append))
+    assert cn_text_sources.read_json(SimpleNamespace(read_bytes=read_bytes)) == {"verified": True}
+    assert len(sleeps) == 1
 
 
 def test_dated_disclosure_keeps_the_named_issuer_and_blocks_the_other_company():

@@ -89,7 +89,15 @@ def write_json(path: Path, value):
 
 
 def read_json(path: Path):
-    return json.loads(path.read_bytes())
+    for delay in (0.025, 0.075, 0.225, 0.675, None):
+        try:
+            data = path.read_bytes()
+        except PermissionError:
+            if os.name != "nt" or delay is None:
+                raise
+            time.sleep(delay)
+        else:
+            return json.loads(data)
 
 
 def now() -> str:
