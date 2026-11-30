@@ -61,3 +61,5 @@ BigData22、ACL18 和 AlphaFin 使用相同的原生方向评价。PI 两种策�
 - [M2-step2500 原始全量评测](https://github.com/sjyinzju/Kurumi/blob/68ef1b913d56a3f4b52c4b96fc9c31ca959a94f4/docs/benchmarks/m2-step2500/report.md)
 - [M2-step4800 原始全量评测](https://github.com/sjyinzju/Kurumi/blob/c34d1b09e9cf9f44e7413f5b23920f46f8b6150d/docs/benchmarks/m2-step4800/report.md)
 - [M2-step7500 制品、覆盖及校验清单](result_manifest.json) · [执行包与作业身份](execution.json)
+
+外评完成后归还 `pgx04`，原作业在 `pgx03` 从已保存的批次继续 A 股预测。 [连续性回执](single-card-continuation.json)

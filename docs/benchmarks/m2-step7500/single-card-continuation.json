@@ -1,0 +1,18 @@
+{
+  "schema": "kurumi-step7500-gb10-single-card-continuation-v1",
+  "eval_run_id": "m2-step7500-20261130",
+  "slurm_job_id": "4500",
+  "model_manifest_sha256": "b38294cf36cf33b6171b7b823e96f9d09ebab7781434d6f1f6bc7bc3f105394b",
+  "hf_complete_commit": "51c1a54593705af6515d25b98039db54cfde0c0e",
+  "selected_update": 7500,
+  "external_closure_sha256": "b218d0b2636ca2e6941d64d34898cedc12d4ab08f8496285a5946a19deb928f4",
+  "previous_runs_retained": 2893,
+  "predictions_retained_after_clean_drain": 2894,
+  "ashare_node": "pgx03",
+  "external_node_released": "pgx04",
+  "restarts": 1,
+  "resources": "cpu=4,mem=108G,node=1,billing=4,gres/gpu=1",
+  "initial_controller_sha256": "ac9b02d74281ff1163c0d35b15099407f10cbcbb3c294700536219fb09a99810",
+  "continuation_controller_sha256": "780a9b87726a835704b123024943de73f05bef586a8966e2287dbb24f61ceb98",
+  "updated_at": "2026-11-30T08:52:34.406140+00:00"
+}
