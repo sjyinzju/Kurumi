@@ -1,5 +1,5 @@
 {
-  "job_id": "4497",
+  "job_id": "4498",
   "dual_root": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-final-20261128T073527Z",
   "code": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-final-20261128T073527Z/code-96886e669d3a",
   "eval_run_id": "m2-eval-20261128T073527Z",
@@ -21,7 +21,10 @@
   "a100_handoff_sha256": "cfe3f9996d0cbdd5ebf32ca2d567e5eae37f89f193e6544871e07ce2986c9e38",
   "model_manifest_sha256": "2d570d47a799c5517951f62fe2e5eec7bc9db9ba7bbc0254967fed9a09739bad",
   "selected_update": 4800,
-  "submitted_utc": "2026-11-30T04:00:59.845331+00:00",
+  "submitted_utc": "2026-11-30T04:28:02.777209+00:00",
+  "supersedes_slurm_job_id": "4497",
+  "initial_nodes": 1,
+  "allocation_controller_sha256": "091d9a3be36245082865da818a235001fa0627ada4235bad4430b5c227d1cc4e",
   "bundles": {
     "final-code.tar.gz": {
       "sha256": "96886e669d3a90dca4f32afd7d5de04625b5e1783ab1c796a049b4761670471a",
