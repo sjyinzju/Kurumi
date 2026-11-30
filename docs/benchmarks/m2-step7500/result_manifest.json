@@ -10,11 +10,13 @@
     "calibration_originals": 0,
     "test_originals": 0,
     "external_benchmarks": [
-      "finben_bigdata"
+      "finben_bigdata",
+      "finben_acl"
     ],
     "first_ashare": true,
     "first_external": true,
     "external_closure": false,
+    "single_card_continuation": false,
     "fully_closed": false
   },
   "files_sha256": {
@@ -27,11 +29,14 @@
     "cpu-closure/receipt.json": "e5d7ce6c839dc797223c6848be850e2f1fcedebebf8c4210f5d045ef5a7dc8a6",
     "execution-code.tar.gz": "8f74cfbb7835e1f70356840a456fdf8f08f76bb1fbce7eed1d6008b3cb15cb11",
     "execution.json": "d52ace4a01416038cb4d3bbbcab3ef295b819a97573ab72f5f70230fbc996924",
+    "external/finben_acl/metrics.json": "e4e335c8fa66e2da5876e6ea0c36bf203a7195255bf3b18686c55b91fbf1dc50",
+    "external/finben_acl/predictions.parquet": "26537f31e8dd56946f53b1ed2be351d61e4c59bf94a6faf2cc1b825ec4c7a37f",
+    "external/finben_acl/responses.jsonl.gz": "050b5eac7ee62b93431df0c9fd02909c82e0dc7fc7c477edde13d955af83ee9e",
     "external/finben_bigdata/metrics.json": "ac2f5ff077500d1a2c77b3dcc74f0fdd49a47555601574bbb4fe13f68236974f",
     "external/finben_bigdata/predictions.parquet": "f17e276d91f48fab9556f4014f5831a7737045ab87f184a21db99fda315aec59",
     "external/finben_bigdata/responses.jsonl.gz": "7098b8f74eb65e2ebe3f5b8fb347afad7b2a641d799fb1e598375018cce41e14",
-    "external-comparison.csv": "bd63fa28fa0976d06c7419a0bb5c325af45e24c51bd1e3441a3d291846d07214",
-    "external-comparison.json": "bb5dab6be2b6493f8ce5fedf7fd28aa2f52b9ab3a9699a124fa6cfc45457f55c",
+    "external-comparison.csv": "b2a90bcf9a3d0e6ec7aede3761a283882ba27d2f9d93063c1889f407455d7303",
+    "external-comparison.json": "b4f1bf51ccf7016d2af3b97504f6eb10a3ba1e094d7374d0b0435d308c0badac",
     "first-ashare.json": "96c606caf7ac12242da99e0f5a2be4709747f40a3ff48b9324acb655e3516ffd",
     "first-external.json": "837fd019959da3f2b843f0e4bed9437eef83c55e8e0ea084777337ffc0ef13ea",
     "gb10-received.json": "ac903210f98a051a91b7ab64891665759f2539a0193e6fc9b278272e2a0bb496",
@@ -48,7 +53,7 @@
     "history/m1-pi_round2_full-metrics.json": "49c564b725c94c6e74c24b6b4bc460d342c4990e30b895a876ca41ce96e58937",
     "history/provenance.json": "df2835eae11f21a4ccb2fbdfef2b34afdb5e40ad5cf3e429170bef38b14b7cd2",
     "model_manifest.json": "b38294cf36cf33b6171b7b823e96f9d09ebab7781434d6f1f6bc7bc3f105394b",
-    "report.md": "f0a69dc99a6a2a3e73f1e0f2088126ab752ba7cfaf18d1ca672b467e707b3fb0"
+    "report.md": "9e4e5f3d6d6470f993c8ac6a8518d02b999bb8bdc710bfca7eb838a581c89856"
   },
   "m0_m1_ashare_commit": "da7cd04c090768bd08dafab0a11070711402721d",
   "previous_complete_reports": {

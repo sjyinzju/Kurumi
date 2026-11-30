@@ -146,6 +146,22 @@
       "fn": 1148
     },
     {
+      "benchmark_id": "finben_acl",
+      "benchmark": "ACL18",
+      "model": "m2_step7500",
+      "originals": 3720,
+      "actual_up": 1908,
+      "predicted_up": 1895,
+      "accuracy": 0.5298387096774193,
+      "mcc": 0.059222019813400785,
+      "nll": 0.7210723956600528,
+      "brier": 0.2608673008430271,
+      "tp": 1027,
+      "tn": 944,
+      "fp": 868,
+      "fn": 881
+    },
+    {
       "benchmark_id": "alphafin_test",
       "benchmark": "AlphaFin-Test",
       "model": "m0",
