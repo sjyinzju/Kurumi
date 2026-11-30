@@ -5,7 +5,9 @@
     "calibration_originals": 0,
     "test_originals": 0,
     "fixed_validation_originals": 0,
-    "external_benchmarks": [],
+    "external_benchmarks": [
+      "finben_bigdata"
+    ],
     "a100_external_benchmarks": [],
     "first_ashare": true,
     "hf_archive_attested": true,
@@ -20,6 +22,12 @@
     "a100-direct-sha256sums.txt": "859fdc4132a6f6e1c9d55da151fcc1e62a14c9f8467cf109d48fbbaae1ad4a74",
     "execution-code.tar.gz": "96886e669d3a90dca4f32afd7d5de04625b5e1783ab1c796a049b4761670471a",
     "execution.json": "d0ddea9c6c74feb159ecaf15204a5f04764820eb030c7b9d93079aa60d605148",
+    "external/comparison.csv": "ee72b1a9e752b528a71c671ec68c48b659351166557addacb7e203f2b05b4c1f",
+    "external/comparison.json": "b199918076fc45daa45ab6766b68c1db6f5153e6155affde001b766b57be5ebf",
+    "external/finben_bigdata/metrics.json": "2b6026c9a8e24c8fcb49fe4d6e59ddadd3fb1811ef149b75f3107474f21390f3",
+    "external/finben_bigdata/predictions.parquet": "1c2d4f273278bea698556551e44db71a8018563cc3be53686fa145365985c93f",
+    "external/finben_bigdata/responses.jsonl.gz": "d03ce4e31971a452144e943e2d005906a98775c5e4e596fac2f81f0069682a7b",
+    "external/report.md": "9f48c036076c21a01ccfa12069cfd9530330ac912b89b1f234a684afd96db5d6",
     "first-ashare.json": "834ff8f90438906ef99f978999b0a0a74d2a3d03db53750f27a7bee6d55b9fd4",
     "first-external.json": "29c9989759e34195f24eef75839dafd477ce57748c089bca16b41c892e9f2976",
     "gb10-hf-archive-attestation.json": "b4df99db405c1cc9e5be33d0d6b53e2846fac7b948688fa68287146e8d23190e",
@@ -27,7 +35,7 @@
     "model_manifest.json": "2d570d47a799c5517951f62fe2e5eec7bc9db9ba7bbc0254967fed9a09739bad",
     "node-placement.json": "affe7281b8e7bdc9f888482d722acea9e4f6f676138ce0e06896ab15b5f2989d",
     "placement-controller.sh": "feb868bb744dbb06dd524c8b345744eb16fe92ec42b9d6742a299abb7e8d1192",
-    "report.md": "8f28a0a8bdfad48a596eaf41234e22bfeb3d6b17a47d5164769cdf39524dd294",
+    "report.md": "f969616166c083d405bdea018504614fcbd061ca90da0e207b71582739ec2e6a",
     "single-or-dual.sh": "091d9a3be36245082865da818a235001fa0627ada4235bad4430b5c227d1cc4e"
   }
 }

@@ -1,0 +1,59 @@
+{
+  "scope": "m2-final",
+  "completed_benchmarks": [
+    "finben_bigdata"
+  ],
+  "metrics": [
+    {
+      "benchmark_id": "finben_bigdata",
+      "benchmark": "BigData22",
+      "originals": 1472,
+      "metric": "accuracy",
+      "m2_final": 0.46059782608695654,
+      "m0": 0.5414402173913043,
+      "m1": 0.5597826086956522,
+      "m2_minus_m1": -0.09918478260869568
+    },
+    {
+      "benchmark_id": "finben_bigdata",
+      "benchmark": "BigData22",
+      "originals": 1472,
+      "metric": "mcc",
+      "m2_final": 0.03464762265055806,
+      "m0": 0.040208002427761985,
+      "m1": 0.0724967223522397,
+      "m2_minus_m1": -0.037849099701681634
+    },
+    {
+      "benchmark_id": "finben_bigdata",
+      "benchmark": "BigData22",
+      "originals": 1472,
+      "metric": "nll",
+      "m2_final": 0.8337263946220065,
+      "m0": 0.6925534304619658,
+      "m1": 0.6880745887321743,
+      "m2_minus_m1": 0.14565180588983218
+    },
+    {
+      "benchmark_id": "finben_bigdata",
+      "benchmark": "BigData22",
+      "originals": 1472,
+      "metric": "brier",
+      "m2_final": 0.3038145931728745,
+      "m0": 0.24942767662483808,
+      "m1": 0.2473227813816769,
+      "m2_minus_m1": 0.05649181179119761
+    }
+  ],
+  "predicted_up_counts": [
+    {
+      "benchmark": "BigData22",
+      "originals": 1472,
+      "actual_up": 813,
+      "m2_final": 75,
+      "m0": 1068,
+      "m1": 1165
+    }
+  ],
+  "pi_policy": {}
+}
