@@ -62,4 +62,6 @@ BigData22、ACL18 和 AlphaFin 使用相同的原生方向评价。PI 两种策�
 - [M2-step4800 原始全量评测](https://github.com/sjyinzju/Kurumi/blob/c34d1b09e9cf9f44e7413f5b23920f46f8b6150d/docs/benchmarks/m2-step4800/report.md)
 - [M2-step7500 制品、覆盖及校验清单](result_manifest.json) · [执行包与作业身份](execution.json)
 
-外评完成后归还 `pgx04`，原作业在 `pgx03` 从已保存的批次继续 A 股预测。 [连续性回执](single-card-continuation.json)
+四项外评完成后，Slurm 原作业进入单卡 A 股续跑，并核对已保存的 2,894 条预测。 [批次连续性回执](single-card-continuation.json)
+
+`pgx03` 被另一项作业占满 CPU 后，单卡续跑改用 `pgx04`。两卡固定原生探针的概率逐值相同，延续相同的原生 4,096-token 打包设置。 [节点与模型实测回执](ashare-node-equivalence.json)
