@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from .cn_text_corpus import ECONOMIC, SPACE, evidence_spans, normalized_body, source_metadata
 from .cn_text_sources import sha
 
-EVIDENCE_VERSION = "cn-company-evidence.v7"
+EVIDENCE_VERSION = "cn-company-evidence.v8"
 LIMITS = {
     "conservative": {"news": 920, "event": 880, "periodic": 740},
     "compact": {"news": 256, "event": 288, "periodic": 224},
@@ -41,13 +41,15 @@ SUBJECT = re.compile(
 )
 OPERATING_SUBJECT = re.compile(r"收入|净利润|毛利率|净资产|现金流|每股收益|产销量|销量|产量|订单|合同|货款|应收|贷款")
 QUANTITY = re.compile(r"(?<!\d)[+−-]?\d[\d,.]*(?:\s*[亿万千百]?[元股吨台人]|\s*[%％]|\s*个百分点)")
+OPERATING_VOLUME = re.compile(r"(?:产销量|销量|产量|出货量|交付量)\s*(?:为|达[到]?|约|近|超过?|累计)?\s*"
+                              r"\d[\d,.]*\s*[万千百亿]?[辆台头套件吨只部]")
 MARKET_ONLY = re.compile(r"涨停|跌停|换手|成交额|股价|涨幅|跌幅|市盈率|市值|收盘|开盘|北向资金")
 CONTEXT = re.compile(
     r"^(?:该(?:项目|合同|交易|事项|收购|判决|调整|协议|处罚)|其中|上述|本次|原[公告预案合同]|"
     r"更正[前后]|修订[前后]|若|如[果未获尚]|待|尚[需待未]|但|同时仍|仍[需待未有]|"
     r"不[构成会涉及]|未[完成实施达到取得收到确认]|条件|风险提示)"
 )
-PROTECTION = re.compile(r"尚未|未获|不再|不得|有待|不确定|若|待|更正|修订|终止|取消|违约")
+PROTECTION = re.compile(r"尚未|未获|不再|不得|有待|不确定|若|待|更正|修订|终止|取消|违约|不设上限|无上限")
 CHROME = re.compile(
     r"重大遗漏|误导性陈述|真实[、,]准确[、,]完整|承担.{0,10}法律责任|"
     r"敬请.{0,6}投资者注意投资风险[。！]?$|详情请[查阅参见]|"
@@ -65,21 +67,37 @@ ROLE_LEAD = re.compile(r"(?:对|向|以|由|为|与|和|起诉|收购|被告(?:�
 ROLE_ACTION = re.compile(r"立案|调查|处罚|罚款|处以|责令|起诉|被诉|判决|裁定|仲裁|冻结|公开谴责|通报批评|监管警示|"
                          r"担保|欠款|拖欠|偿还|供应|采购|客户|供应商|收购|交易对手|签订|签署|订立")
 SHARED_ROLE = re.compile(r"^\s*(?:与|同|及|和|、)\s*$")
+FORECAST_RANGE = (r"(?:业绩|净利润)(?:预增|预减)幅度\s*(?:为|在|约为|介于)\s*[\d,.]+\s*[%％]\s*"
+                  r"(?:至|到|[-－—~～])\s*[\d,.]+\s*[%％]")
 SHARED_OUTCOME = re.compile(r"^[^。！？；，、]{0,54}(?:均|皆|共同)(?=.{0,20}(?:增长|下降|实现|完成|获得|收到|"
                             r"签署|签订|投产|增持|减持|超过|达到|为|被|承担|提供|已|拟|将))|"
                             r"^(?:的)?(?:股份|股权)(?:比例|占比)各自(?:低于|超过|不低于)|"
+                            r"^则?向[上下]修正(?:业绩|盈利)(?:预测|预告|预期)|"
                             r"^等(?:上市)?公司[^。！？；，、]{0,55}(?:业绩.{0,12}(?:修正|下修|上修)|"
-                            r"签署|签订|收到监管|获准发行)")
+                            r"签署|签订|收到监管|获准发行)|"
+                            r"^\d{1,3}家(?:上市)?公司" + FORECAST_RANGE)
+LEADING_SHARED_OUTCOME = re.compile(
+    r"(?:向[上下]修正(?:业绩|盈利)(?:预测|预告|预期)的有|"
+    r"(?:业绩|净利润|营业(?:总)?收入)(?:增加|减少|增长|下降)(?:超过?|约|逾|不超过|不低于)?"
+    r"[\d,.]+\s*(?:[千万元亿]*元|[%％])的公司有[一二两三四五六七八九十\d]+家[，,]\s*分别[是为])\s*$"
+)
 STAKE_ROLE = re.compile(r"(?:受让|收购|持有|获配|认购|获得|增持|减持|转让|出让|控制)(?:的)?(?:标的)?\s*$")
 STAKE_VALUE = re.compile(r"^\s*[\d,.]+\s*(?:(?:万|亿)?股|[%％]\s*(?:的)?(?:股份|股权|股票))")
-DISCLOSURE_REFERENCE = re.compile(r"^(?:当日|此前|日前|最新|发布(?:的)?)?公告")
+EQUITY_POSITION = re.compile(r"(?:持有|受让|转让|获配|认购|增持|减持)[^。！？；]{0,55}"
+                             r"\d[\d,.]*\s*[%％]\s*(?:的)?(?:股份|股权|股票)")
+DISCLOSURE_REFERENCE = re.compile(r"^(?:当日|此前|日前|最新|相关|发布(?:的)?)?公告")
+ISSUER_FINANCIAL_EFFECT = re.compile(r"[,，][^。！？；]{0,75}(?:增加|减少)(?:该|本)?公司"
+                                     r"(?:20\d{2}年(?:度)?)?(?:损益|营业收入|净利润|利润)")
+NEW_SHAREHOLDER_RELATION = re.compile(r"^\s*的?(?:第一大(?:单一)?|控股)股东")
 BYLINE = re.compile(r"^(?:[◎⊙○□■]?\s*(?:本报)?记者|[○□]?编辑|20\d{2}[-年]\d{1,2}[-月]\d{1,2}日?\s+来源)")
 CONNECTED = re.compile(r"^(?:根据(?:协议|公告|安排)|按照(?:协议|规划)|双方|该(?:业务|服务|协议|方案)|"
                        r"除上述|就此|公司方面|并(?:已|将|拟|在))")
 ISSUER_ORDER = re.compile(r"^(?:(?:近日|近期|日前|目前|报告期内)[，,]\s*)?(?:本公司|该公司|公司)"
                           r"(?:已|新)?(?:获得|接获|收到|中标|承接)[^。！？；]{2,100}(?:订单|合同|项目)")
-NAMED_STATEMENT = re.compile(r"^(?:曾|此前|近日)?(?:公开|在(?:互动平台|业绩说明会|公告中))?"
-                             r"(?:称|表示|披露|指出)[，,：:]")
+NAMED_STATEMENT = re.compile(r"^(?:曾|此前|近日)?(?:公开|在(?:互动平台|业绩说明会|"
+                             r"(?:后续|补充|进展|修订|更正|澄清)?公告中))?"
+                             r"(?:补充)?(?:称|表示|披露|指出|说明)[，,：:]")
+OWN_DISCLOSURE_SUBJECT = re.compile(r"^\s*(?:本公司|该公司|公司|本次)")
 ISSUER_DISCLOSURE = re.compile(
     r"^\s*(?:[（(]\s*\d{6}\s*[）)]\s*)?"
     r"(?:(?:20\d{2}年)?\d{1,2}月\d{1,2}日(?:早间|午间|晚间|上午|下午)?|近日|日前|今日|昨晚)?"
@@ -92,7 +110,10 @@ COMPANY_FORM = re.compile(r"(?:(?:生物|医药|制药|科技|集团)|[（(]集�
 PROFIT_COMPOSITION = re.compile(r"(?:营业收入|净利润|盈利|现金流|毛利)[，, ]{0,3}"
                                 r"(?:几乎全部|主要|全部|绝大部分)(?:来自|来源于|依赖)")
 FORECAST_REVISION = re.compile(r"(?:预计业绩|业绩预告|业绩快报)[^。！？；]{0,18}"
-                               r"(?:进行了修正|予以修正|作出修正|已修正)")
+                               r"(?:进行了修正|予以修正|作出修正|已修正)|"
+                               r"向[上下]修正(?:业绩|盈利)(?:预测|预告|预期)|" + FORECAST_RANGE)
+INCENTIVE_TARGET = re.compile(r"(?:激励计划|限制性股票)[^。！？；]{0,55}(?:考核年度|考核目标|业绩考核|归属条件)")
+UNREALIZED_SALES = re.compile(r"(?:尚未|暂未|未能)(?:实现|形成)(?:大规模|规模化|规模性)?(?:销售|量产|交付|收入)")
 PLACEMENT_AMOUNT = re.compile(r"(?:认购|获配)[^。！？；]{0,15}\d[\d,.]*\s*(?:亿|万)"
                               r"(?:元|股|份)?(?=[，,。；;]|\s|$)")
 CONTRACT_RISK = re.compile(
@@ -100,14 +121,20 @@ CONTRACT_RISK = re.compile(
     r"(?=[^。！？]{0,100}(?:费用|支出|成本|损失|赔偿))"
     r"[^。！？]{0,100}(?:承担|视作|视为|计入|不予补偿|不再退还)"
 )
+COMPENSATION = re.compile(
+    r"(?:全额|足额|先行|不予|拒绝)(?:赔付|赔偿)(?!率|标准|比例|金额)|"
+    r"(?:将|已|承诺|拟|同意|决定)[^，,。！？；]{0,18}(?:赔付|赔偿)"
+    r"[^，,。！？；]{0,32}(?:损失|费用|人民币|\d)"
+)
 CONTINUED_PERIOD = re.compile(r"^(?:第?[一二三四1-4]季度|\d{1,2}月\d{1,2}日|度)")
 WRAPPED_FINANCIAL_WORDS = frozenset({"余额", "金额", "数量", "占比", "净利", "股份", "合计"})
 UNSAFE_COLUMNS = re.compile(r"[\u3400-\u9fff] {3,}[\u3400-\u9fff]|\d {3,}[-+−]?\d")
 CLAUSE_END = re.compile(r"[。！？][”’」』）)]*$")
+PDF_PROSE = re.compile(r"[\u3400-\u9fff][^\t\f]*[\u3400-\u9fff，、）]$")
 METRIC_NAME = (r"(?:营业(?:总)?收入|归属于.{0,24}(?:净利润|权益)|扣除.{0,24}净利润|"
                r"经营活动.{0,12}现金流|(?:总)?资产(?:总计|总额)?|负债(?:合计|总计|总额)?|"
-               r"(?:加权平均)?净资产(?:收益率)?|[基本稀释]{2}每股收益|销售毛利率|"
-               r"研发投入(?:合计)?|分部收入|主营业务成本|分部利润)")
+               r"(?:加权平均)?净资产(?:收益率)?|[基本稀释]{2}每股收益|(?:销售)?毛利率[%％]?|"
+               r"利润总额|营业(?:总)?成本|研发投入(?:合计)?|分部收入|主营业务成本|分部利润)")
 METRIC_LABEL_PREFIX = r"(?:(?:[一二三四五六七八九十]+|[1-9]\d?)\s*[、.)）]\s*|其中\s*[:：]\s*)?"
 METRIC_ROW = re.compile(r"^\s*" + METRIC_LABEL_PREFIX + METRIC_NAME
                         + r"[^\d\n\f]{0,32}(?:[ \t]{2,}|\|)\s*[-−+]?\d[^\n\f]*$")
@@ -115,15 +142,30 @@ WRAPPED_METRIC_NAME = re.compile(r"^\s*" + METRIC_LABEL_PREFIX + METRIC_NAME + r
 WRAPPED_METRIC_VALUES = re.compile(r"^\s*[-−+]?\d[\d,.+%−-]*(?:\s{2,}|\s*\|\s*)[-−+]?\d")
 PERIOD_COLUMNS = re.compile(r"本报告期|本季度|本期金额|本期发生额|年初至报告期末|本期末|本报告期末|本年末|"
                             r"第一季度(?=[^\n\f]{0,80}(?:第二|第三|第四)季度)")
-ANNUAL_COLUMNS = re.compile(r"^[ \t]*(?:项目[ \t|]+)?20\d{2}[ \t]*年(?=.*(?:[ \t]{2,}|\|)[ \t]*20\d{2}[ \t]*年)", re.M)
+YEAR_COLUMNS = r"20\d{2}[ \t]*年(?=.*(?:[ \t]{2,}|\|)[ \t]*20\d{2}[ \t]*年)"
+ANNUAL_COLUMNS = re.compile(r"^[ \t]*(?:项目[ \t|]+)?" + YEAR_COLUMNS, re.M)
+ANNUAL_SOURCE_COLUMNS = re.compile(r"^[ \t]*(?:(?:项目|主要会计数据|主要财务指标)[ \t|]+)?" + YEAR_COLUMNS, re.M)
+ANNUAL_CHANGE_START = re.compile(r"本(?:年|期)比上年(?:同期)?增?")
+ANNUAL_CHANGE_END = re.compile(r"(?:(?:同期)?增)?减\s*[（(]?\s*[%％]\s*[）)]?")
+PRINTED_YEAR = re.compile(r"20\d{2}\s*年")
+PRINTED_AMOUNT = re.compile(r"[-+−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
 MONEY_UNIT = re.compile(r"[（(](?:(?:人民币|美元|港币)?(?:亿|万|千)?元)[）)]|"
                         r"单位\s*[:：]\s*(?:(?:亿|万|千)?元|人民币|美元|港币)")
 EXPLICIT_UNIT = re.compile(r"单位\s*[:：]\s*(?:(?:人民币|美元|港币)\s*)?(?:亿|万|千)?元")
+COMPARISON_HEADER = re.compile(r"^(?:项目 \| )?(?:本报告期末|本报告期|本期金额|本期发生额|年初至报告期末)"
+                               r" \| (?:上年|上期)")
 TABLE_NUMBER = re.compile(r"(?<![\d.])[-−+]?\d[\d,]*(?:\.\d+)?%?")
 LABEL_TAIL = re.compile(r"[\u3400-\u9fff]{2,20}")
 CHINESE_WRAP = re.compile(r"(?<=[\u3400-\u9fff])\s*\n\s*(?=[\u3400-\u9fff])")
 DISCLOSED_OUTCOME = re.compile(r"(?:予以|采取|决定)[^。；]{0,28}(?:公开谴责|通报批评|监管警示|公开认定)|"
                                r"(?:出具|发表)[^。；]{0,34}(?:无保留意见|保留意见|否定意见|无法表示意见)")
+REGULATORY_FACT = re.compile(
+    r"非经营性(?:资金占用|占用(?:上市)?公司资金)|"
+    r"(?:营业收入|利润|财务信息|招股说明书|资金往来)[^。！？；]{0,42}(?:披露不准确|披露错误|存在(?:重大)?错报)|"
+    r"现金管理超出审批额度|(?:代垫款项|占用(?:的)?资金|占用款项)[^。！？；]{0,32}(?:全部收回|已归还)|"
+    r"部分违规事实[^。！？]{0,58}不再重复处理"
+)
+SCANNED_AMOUNT = re.compile(r"^\d[\d,.]*\s*(?:亿|万)?元[。；，]")
 ACCOUNTING_POLICY = re.compile(
     r"(?:在(?:租赁开始日|判断金融资产转移)|合同中存在可变对价|预期信用损失[，,]?(?:是指|指)|"
     r"金融资产转移不满足终止确认条件|在初始确认日发生违约|"
@@ -142,7 +184,9 @@ def normal_literal(text):
 def substantive(text):
     if len(text) < 12 or CHROME.search(text) or VOTE_TURNOUT.fullmatch(text):
         return False
-    if (DISCLOSED_OUTCOME.search(text) or CONTRACT_RISK.search(text) or FORECAST_REVISION.search(text)
+    if (DISCLOSED_OUTCOME.search(text) or REGULATORY_FACT.search(text) or CONTRACT_RISK.search(text) or COMPENSATION.search(text)
+            or EQUITY_POSITION.search(text) or UNREALIZED_SALES.search(text)
+            or FORECAST_REVISION.search(text) or OPERATING_VOLUME.search(text)
             or (PLACEMENT_AMOUNT.search(text) and re.search(r"发行|债券|定增|配售", text))):
         return True
     subject = SUBJECT.search(text)
@@ -173,6 +217,38 @@ def join_labeled_values(row, suffix):
     return None
 
 
+def join_annual_change_header(rows):
+    for i in range(1, len(rows) - 2):
+        if not (ANNUAL_CHANGE_START.fullmatch(rows[i - 1]) and ANNUAL_CHANGE_END.fullmatch(rows[i + 1])):
+            continue
+        columns = rows[i].split(" | ")
+        if len(columns) not in {3, 4} or not all(PRINTED_YEAR.fullmatch(year) for year in columns[-3:]):
+            continue
+        confirmed = 0
+        for row in rows[i + 2:]:
+            cells = row.split(" | ")
+            if len(cells) != 5:
+                break
+            _, current, prior, change, earlier = cells
+            if not all(PRINTED_AMOUNT.fullmatch(amount) for amount in (current, prior, earlier)):
+                continue
+            rate = change.rstrip("%％")
+            if not PRINTED_AMOUNT.fullmatch(rate):
+                continue
+            if rate != change:
+                confirmed = 2
+                break
+            current, prior, rate_value = (float(amount.replace(",", "").replace("−", "-"))
+                                          for amount in (current, prior, rate))
+            precision = 0.5 * 10 ** -len(rate.partition(".")[2])
+            if prior and abs((current - prior) * 100 / abs(prior) - rate_value) <= precision:
+                confirmed += 1
+        if confirmed >= 2:
+            heading = rows[i - 1] + rows[i + 1]
+            rows[i - 1:i + 2] = [" | ".join([*columns[:-1], heading, columns[-1]])]
+            return
+
+
 def table_text(literal):
     rows = []
     for line in re.split(r"[\n\f]", literal):
@@ -185,20 +261,41 @@ def table_text(literal):
             rows[-1] = restored
         else:
             rows.append(normalized)
+    join_annual_change_header(rows)
+    headers = [index for index, row in enumerate(rows) if COMPARISON_HEADER.match(row)]
+    if len(headers) > 1:
+        # A shared printed unit can precede several independently readable comparison tables.
+        unit = next((row for row in reversed(rows[:headers[-1]]) if EXPLICIT_UNIT.search(row)), None)
+        if unit:
+            rows = [unit, *rows[headers[-1]:]]
     return "\n".join(rows)
 
 
-def prose_blocks(body, reconnect):
+def prose_blocks(body, reconnect, pdf_prose, reviewed_scan=False):
     previous = None
     for start, end, page, _ in evidence_spans(body, split_long=False):
         if previous:
             leading, trailing, prior_page = previous
+            if (reviewed_scan and prior_page is not None and page == prior_page + 1
+                    and body[trailing:start].strip(" \t\n\r") == "\f"):
+                tail, next_start = body[max(leading, trailing - 15):trailing], body[start:start + 32]
+                if (tail.endswith("余额为") and SCANNED_AMOUNT.match(next_start)
+                        or re.search(r"第[一二三四]$", tail) and next_start.startswith("季度报告")):
+                    previous = (leading, end, prior_page)
+                    continue
             if (reconnect and prior_page == page and not body[trailing:start].strip()
                     and not CLAUSE_END.search(body[leading:trailing])):
                 tail = body[max(leading, trailing - 24):trailing]
+                last_line = body[leading:trailing].rsplit("\n", 1)[-1].lstrip()
+                next_line = body[start:end].split("\n", 1)[0]
+                wrapped_line = (pdf_prose and body[trailing:start] in ("\n", "\n\n")
+                                and len(last_line) >= 28 and len(next_line) >= 20
+                                and PDF_PROSE.fullmatch(last_line) and not UNSAFE_COLUMNS.search(last_line)
+                                and not UNSAFE_COLUMNS.search(next_line)
+                                and re.match(r"[\u3400-\u9fff]|（以下简称", next_line))
                 if (re.search(r"20\d{2}\s*年$", tail) and CONTINUED_PERIOD.match(body[start:start + 18])
                         or tail[-1] + body[start] in WRAPPED_FINANCIAL_WORDS
-                        and QUANTITY.search(body[leading:trailing])):
+                        and QUANTITY.search(body[leading:trailing]) or wrapped_line):
                     previous = (leading, end, page)
                     continue
             yield previous
@@ -207,8 +304,8 @@ def prose_blocks(body, reconnect):
         yield previous
 
 
-def fragments(body, *, complete_prose):
-    for start, end, page in prose_blocks(body, reconnect=complete_prose):
+def fragments(body, *, complete_prose, pdf_prose=False, reviewed_scan=False):
+    for start, end, page in prose_blocks(body, reconnect=complete_prose, pdf_prose=pdf_prose, reviewed_scan=reviewed_scan):
         literal = body[start:end]
         parts = list(SENTENCE.finditer(literal))
         for i, part in enumerate(parts):
@@ -245,7 +342,7 @@ def periodic_table(body):
         if literal == "\f":
             page += 1
             continue
-        has_header = bool(ANNUAL_COLUMNS.match(literal) or (PERIOD_COLUMNS.search(literal)
+        has_header = bool(ANNUAL_SOURCE_COLUMNS.match(literal) or (PERIOD_COLUMNS.search(literal)
                           and not METRIC_ROW.fullmatch(literal)
                           and ("|" in literal or re.search(r"\s{2,}\S|上年同期|上期", literal))))
         if has_header:
@@ -309,8 +406,13 @@ def shared_outcomes(text, matches):
         if index + 1 < len(matches) and SHARED_ROLE.fullmatch(text[end:next_start]):
             continue
         if len({actor for _, _, actor, _ in group}) > 1:
-            lead = re.split(r"[,，；。！？]", text[:group[0][0]])[-1]
-            if not (COMPARISON.search(lead) or REFERENCE_ONLY.search(lead)) and SHARED_OUTCOME.search(text[end:]):
+            prefix = text[:group[0][0]]
+            lead = re.split(r"[,，；。！？]", prefix)[-1]
+            tail = text[end:]
+            stated_before_list = not tail.strip(" 。！？") and LEADING_SHARED_OUTCOME.search(prefix)
+            if not (COMPARISON.search(lead) or REFERENCE_ONLY.search(lead)) and (
+                stated_before_list or SHARED_OUTCOME.search(tail)
+            ):
                 yield from ((actor, name) for _, _, actor, name in group)
         group = []
 
@@ -339,11 +441,13 @@ def news_actors(text, identity, day, matches=None):
         intro = re.split(r"[,，；。！？]", text[:start])[-1]
         tail = text[end:]
         lead = re.split(r"[。；！？]", tail, maxsplit=1)[0]
-        verb = PREDICATE.search(lead)
+        verb = (PREDICATE.search(lead) or COMPENSATION.search(lead)
+                or FORECAST_REVISION.search(lead) or INCENTIVE_TARGET.search(lead) or OPERATING_VOLUME.search(lead))
+        published = ISSUER_DISCLOSURE.match(lead)
+        statement = published or NAMED_STATEMENT.match(lead)
+        competing_issuer = (not verb or statement is not None) and any(
+            end <= pos < end + len(lead) and other != instrument for pos, _, other, _ in matches)
         if not verb:
-            published = ISSUER_DISCLOSURE.match(lead)
-            competing_issuer = any(end <= pos < end + len(lead) and other != instrument
-                                   for pos, _, other, _ in matches)
             if published and not competing_issuer and substantive(text):
                 verb = published
             elif not competing_issuer and (composition := PROFIT_COMPOSITION.search(lead)):
@@ -355,11 +459,19 @@ def news_actors(text, identity, day, matches=None):
             continue
         stake = STAKE_ROLE.search(intro) and STAKE_VALUE.search(localized)
         named_disclosure = (REFERENCE_ONLY.search(intro) and DISCLOSURE_REFERENCE.search(localized)
-                            and re.search(r"[,，]\s*(?:公司|该(?:公司|交易|协议|事项)|本次)", lead))
-        if stake or named_disclosure:
+                            and (re.search(r"[,，]\s*(?:公司|该(?:公司|交易|协议|事项)|本次)", lead)
+                                 or (ISSUER_FINANCIAL_EFFECT.search(lead)
+                                     and all(other == instrument for _, _, other, _ in matches))))
+        ownership_target = (NEW_SHAREHOLDER_RELATION.match(localized)
+                            and re.search(r"成为\s*$", intro) and EQUITY_POSITION.search(text[:start]))
+        if stake or named_disclosure or ownership_target:
             actors[instrument] = name
             continue
         if REFERENCE_ONLY.search(intro):
+            continue
+        if (statement and OWN_DISCLOSURE_SUBJECT.match(lead[statement.end():]) and not competing_issuer
+                and substantive(text)):
+            actors[instrument] = name
             continue
         role = ROLE_LEAD.search(intro) and ROLE_ACTION.search(intro + localized)
         if not role and (not verb or PREDICATE.search(intro) or COMPARISON.search(lead[:verb.start()])):
@@ -499,7 +611,9 @@ def _company_facts(row, body, identity, day, relations):
         title_actors = tuple({i: name for _, _, i, name in identity.mentions(title, day)}.items())
     previous = title_actors if len(title_actors) == 1 else ()
     previous_end = 0
-    for span in fragments(body, complete_prose=row["kind"] == "announcement"):
+    for span in fragments(body, complete_prose=row["kind"] == "announcement",
+                          pdf_prose=row.get("parser") == "pdf-all-pages-text.v2",
+                          reviewed_scan=row.get("parser") == "pdf-visual-transcript.v1"):
         if row["document_class"] == "periodic" and policy_template(span[-1]):
             continue
         if row["kind"] == "announcement":
@@ -559,11 +673,13 @@ def pick_facts(row, spans, issuer, name, budget, profile):
         if key in seen:
             continue
         seen.add(key)
-        table = row["document_class"] == "periodic" and " | " in text and bool(PERIOD_COLUMNS.search(text) or ANNUAL_COLUMNS.search(text))
+        table = (row["document_class"] == "periodic" and " | " in text
+                 and bool(PERIOD_COLUMNS.search(text) or ANNUAL_SOURCE_COLUMNS.search(text)))
+        quarterly_breakdown = table and "第一季度" in text and "第四季度" in text
         explicit = bool(QUANTITY.search(text))
         opening = number < 3 and span[0] < 3_500 and explicit
         explains = row["document_class"] == "periodic" and not table and bool(OPERATING_EXPLANATION.search(text))
-        priority = (opening and not table, table, bool(PROTECTION.search(text)), explains, explicit,
+        priority = (opening and not table, quarterly_breakdown, table, bool(PROTECTION.search(text)), explains, explicit,
                     min(len(ECONOMIC.findall(text)), 3))
         candidates.append((priority, span, key))
     # Only useful passages are tokenized, and batching bounding both work and memory keeps large PDFs cheap.

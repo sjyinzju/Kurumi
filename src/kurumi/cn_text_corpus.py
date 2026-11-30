@@ -23,7 +23,10 @@ from .cn_text_sources import (
     CNINFO,
     ECONREF_SOURCE,
     NBS_SOURCE,
+    PAPER_SOURCE,
     PDF_PATH,
+    YICAI_ARTICLE,
+    YICAI_SOURCE,
     atomic,
     file_hash,
     read_json,
@@ -36,14 +39,20 @@ from .karpo_numeric import KARPO_ENCODING_FILES
 from .cn_text_store import text_quality
 
 CLEANING_VERSION = "cn-original-spans.v1"
-HTML_PARSER_VERSION = "cn-archived-article-html.v4"
+HTML_PARSER_VERSION = "cn-archived-article-html.v5"
+PRINT_BODY = re.compile(rb"<founder-content\b[^>]*>(.*?)</founder-content\s*>", re.I | re.S)
+PRINT_TABLE_CLOSING = re.compile(rb"</p>\s*<p>\s*</table>", re.I)
 ECONREF_CONTINUATION = re.compile(r"[（(]\s*(?:下转|上接|上转|续见)\s*[^）)]{0,14}版\s*[）)]")
 PDF_CACHE_TAG = "pdf-cn-original-spans.v1"  # PyMuPDF 1.26.7
-ASSOCIATION_VERSION = "cn-historical-identity.v1"
+ASSOCIATION_VERSION = "cn-historical-identity.v2"
 DEDUP_VERSION = "same-facts-shingles.v2"
 BUDGET_VERSION = "karpo-separated-1024.v1"
 BACKGROUND_NARRATIVE_TOKENS = 520
-PERIODIC = re.compile(r"(?:年度|半年度|第一季度|第三季度|中期|[一三]季)(?:报告|报)")
+SHORT_QUARTER = r"(?:[一三]\s*季度|(?:第\s*)?[13]\s*季度)"
+PERIODIC = re.compile(r"(?:年度|半年度|第一季度|第三季度|中期|[一三]季)(?:报告|报)"
+                      rf"|20\d{{2}}\s*年\s*{SHORT_QUARTER}\s*报告(?:\s*全文)?"
+                      r"\s*(?:[（(][^）)]{1,32}[）)])?\s*$")
+PERIOD_LABEL = re.compile(r"(20\d{2})\s*年\s*(年度|半年度|中期|(?:第\s*)?[一三13]\s*季(?:度)?)")
 CORRECTION = re.compile(r"更正|修订|补充|澄清|修正|更新")
 EXPLICIT_CODE = re.compile(
     r"(?:证券代码|股票代码)\s*[：:]?\s*(\d{6})(?!\d)"
@@ -56,6 +65,12 @@ AMBIGUOUS_ISSUERS = {
     "新产业": ("300832", "", "生物医学工程股份有限公司"),
     "金太阳": ("300606", "", "研磨股份有限公司"),
 }
+SECTOR_USE = {
+    "中国银行": re.compile(r"业(?!务|绩)"),
+    "中国医药": re.compile(r"(?:市场|行业|产业|领域)(?=的|整体|持续|快速|规模|发展|增长|成长|格局|$)"),
+}
+# The bank's historical annual-report archive uses this shorter name for the same issuer.
+DOCUMENTED_SHORT_NAMES = {"农行": ("农业银行", "CN-601288.SH")}
 STOCK_CODE_QUALIFIER = {
     name: re.compile(rf"\s*[（(]\s*(?:SZ\s*)?{code}(?:\.SZ)?\s*[）)]", re.I)
     for name, (code, _, _) in AMBIGUOUS_ISSUERS.items()
@@ -118,6 +133,8 @@ def code_parts(ts_code):
 
 
 def unambiguous_name(text, name, start, end):
+    if (sector := SECTOR_USE.get(name)) and sector.match(text, end):
+        return False
     if name not in AMBIGUOUS_ISSUERS:
         return True
     _, prefix, suffix = AMBIGUOUS_ISSUERS[name]
@@ -199,7 +216,12 @@ class IdentityHistory:
             name = self.name_key(d["name_asof"])
             self.names[name].append((lo, hi, d["instrument_id"]))
             self.instrument_names[d["instrument_id"]].append((lo, hi, name))
-        aliases = sorted((name for name in self.names if len(name) >= 3), key=lambda name: (-len(name), name))
+        for alias, (canonical, instrument) in DOCUMENTED_SHORT_NAMES.items():
+            historical = [span for span in self.names.get(canonical, ()) if span[2] == instrument]
+            if historical:
+                self.names[alias].extend(historical)
+        aliases = sorted((name for name in self.names if len(name) >= 3 or name in DOCUMENTED_SHORT_NAMES),
+                         key=lambda name: (-len(name), name))
         prefixes = defaultdict(list)
         for name in aliases:
             prefixes[name[0]].append(re.escape(name[1:]))
@@ -331,11 +353,11 @@ def article_title_key(value):
 
 
 def html_body(capture, row, receipt, *, payload=None):
+    from bs4 import BeautifulSoup, Comment, NavigableString
+
     if payload is None:
         root = soup(capture, receipt)
     else:
-        from bs4 import BeautifulSoup
-
         root = BeautifulSoup(payload, "html.parser")
     if row["provider"] == ECONREF_SOURCE:
         stamp = root.select_one("td.black12")
@@ -385,6 +407,22 @@ def html_body(capture, row, receipt, *, payload=None):
         if container:
             for element in container.select(".xhcj_statement, .app-statement, .ui-share-wrap"):
                 element.decompose()
+    elif row["provider"] == YICAI_SOURCE:
+        address = urlsplit(row["source_url"])
+        match = YICAI_ARTICLE.fullmatch(address.path)
+        article = root.select_one("article")
+        heading = article.select_one("h1") if article else None
+        stamp = article.select_one(":scope > .article_author") if article else None
+        if not (match and address.netloc == "www.yicai.com" and address.scheme == "https" and heading and stamp):
+            return ""
+        day = row["published_raw"]
+        if (match[1].replace("/", "") != day.replace("-", "") or match[2] != row["source_doc_id"]
+                or stamp.get_text(" ", strip=True).split()[:1] != [day]
+                or article_title_key(heading.get_text(" ", strip=True)) != article_title_key(row["title"])):
+            return ""
+        container = article.select_one(":scope > .article_content")
+        if container:
+            container = container.select_one("founder-content") or container
     elif row["provider"] == NBS_SOURCE:
         container = root.select_one(".detail-text-content .txt-content, .detail-text-content, .TRS_Editor")
         pub = root.select_one("meta[name=PubDate]")
@@ -411,6 +449,19 @@ def html_body(capture, row, receipt, *, payload=None):
         container = root.select_one(
             "#content_article, .content_article, #ozoom, #ContentBody, #articleContent, "
             "#mainCon founder-content, #mainCon, .neiyee, founder-content, .article-content, .tc_con")
+        if (row["provider"] == PAPER_SOURCE and urlsplit(row.get("source_url", "")).hostname == "paper.cnstock.com"
+                and root.select_one("#content_article founder-content")):
+            fragments = PRINT_BODY.findall(payload if payload is not None else capture.read(receipt))
+            if len(fragments) == 1 and PRINT_TABLE_CLOSING.search(fragments[0]):
+                heading, byline = root.select_one("#content_title"), root.select_one("#content_about")
+                printed_day = re.escape(row["published_raw"])
+                if (not heading or not byline
+                        or article_title_key(heading.get_text(" ", strip=True)) != article_title_key(row["title"])
+                        or not re.match(rf"^{printed_day}\s+来源[：:]\s*上海证券报", byline.get_text(" ", strip=True))):
+                    return ""
+                # The old composer closes a paragraph inside a table and dislodges later article nodes.
+                repaired = PRINT_TABLE_CLOSING.sub(b"</table></p>", fragments[0])
+                container = BeautifulSoup(repaired, "html.parser", from_encoding=root.original_encoding)
         title = root.select_one(".article-content h1, .article-header h1, #title h1, #mainTxt h1")
         if title and article_title(candidate := title.get_text(" ", strip=True)):
             row["title"] = candidate
@@ -420,8 +471,6 @@ def html_body(capture, row, receipt, *, payload=None):
         element.decompose()
     for element in container.select("br"):
         element.replace_with("\n")
-    from bs4 import Comment, NavigableString
-
     def blocks(element):
         inline = []
         for child in element.children:
@@ -615,6 +664,18 @@ def document_class(row):
     return "event"
 
 
+def reporting_period(title):
+    match = PERIOD_LABEL.search(title)
+    if not match:
+        return None
+    term = SPACE.sub("", match[2]).removeprefix("第")
+    if term[0] in "一1三3":
+        term = "第一季度" if term[0] in "一1" else "第三季度"
+    elif term == "中期":
+        term = "半年度"
+    return match[1], term
+
+
 def initial_document(row, capture, known_bodies, cache, prior_cache=None):
     body = ""
     parse_status = "body_missing"
@@ -714,7 +775,7 @@ def parsed_html(row, capture, receipt, *, payload=None):
         body = ""
         status = "html_parse_failed"
     metadata = {k: row[k] for k in ("title", "published_raw", "time_evidence") if row.get(k) != original.get(k)}
-    if row["provider"] == ECONREF_SOURCE and status == "ok":
+    if row["provider"] in (ECONREF_SOURCE, YICAI_SOURCE) and status == "ok":
         marks = ECONREF_CONTINUATION.findall(row["title"] + "\n" + body)
         if marks:
             status = "partial"

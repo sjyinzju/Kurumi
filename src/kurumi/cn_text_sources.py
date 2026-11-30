@@ -34,12 +34,14 @@ ZQRB_SOURCE = "ZQRB-paper"
 ECONREF_SOURCE = "ECONREF-paper"
 CNFIN_SOURCE = "CNFIN-news"
 CNFIN_ARTICLE = re.compile(r"/(gs-lb|cy-lb)/detail/(\d{8})/(\d+)_1\.html")
+YICAI_SOURCE = "Yicai-paper"
+YICAI_ARTICLE = re.compile(r"/epaper/m/(\d{6}/\d{2})/content_(\d+)\.html")
 NBS_SOURCE = "NBS"
 CNINFO_PAGE_SIZE = 30
 # The public site resets out-of-range pages. Detect repetition as well as reported totals.
 CNINFO_PAGE_LIMIT = 90
 EXCHANGES = {"SSE": ("sse", "sh"), "SZSE": ("szse", "sz"), "BSE": ("bse", "bj")}
-PAPER_SECTION = re.compile(r"(?:^|[：:·])\s*(?:公司|上市公司|产经|产业|市场|财经新闻)(?:\s|$|[·／/])")
+PAPER_SECTION = re.compile(r"(?:^|[：:·])\s*(?:公司与产经|公司|上市公司|产经|产业|市场|财经新闻)(?:\s|$|[·／/])")
 STCN_SECTION = re.compile(r"^第[A-Z]\d{3}版(?:公司(?:[0-9]+|动态|新闻|纵横|观察)?|上市公司\S*|"
                           r"产业|产经|市场|财经新闻)(?:$|[·／/])")
 COMPANY_SECTION = re.compile(r"版[：:]\s*(?:公司|上市公司|行业|产业|产经|市场|财经要闻)")
@@ -163,7 +165,8 @@ class Capture:
             except (OSError, ValueError):
                 return False
             if original["parse_status"] == "partial":
-                if receipt.get("source") == ECONREF_SOURCE and original.get("metadata", {}).get("edition_continuation_markers"):
+                if receipt.get("source") in (ECONREF_SOURCE, YICAI_SOURCE) and original.get("metadata", {}).get(
+                        "edition_continuation_markers"):
                     return not self.retry_failed
                 from .cn_text_store import readable_pdf_ranges
 
@@ -250,7 +253,7 @@ class Capture:
             try:
                 # Same transport and archive as cn_disclosures. Keep retries bounded for broad acquisition.
                 transport = _session() if source != NBS_SOURCE else requests
-                fixed_url = source in (ECONREF_SOURCE, CNFIN_SOURCE)
+                fixed_url = source in (ECONREF_SOURCE, CNFIN_SOURCE, YICAI_SOURCE)
                 with transport.request("POST" if data is not None or json_data is not None else "GET", url,
                                        data=data, params=params, json=json_data,
                                        headers={"Referer": referer} if referer else None,

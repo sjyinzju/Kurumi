@@ -40,6 +40,7 @@ from .cn_text_corpus import (
     legacy_receipts,
     prior_text,
     publication,
+    reporting_period,
     selected_text,
 )
 from .cn_text_facts import EVIDENCE_VERSION, LIMITS, company_facts, pick_facts
@@ -55,6 +56,7 @@ SUM_BYTES = 4_137_510_674
 SPLIT_COUNTS = {"train": 7_209_690, "validation": 608_311, "calibration": 651_003, "test": 1_891_977}
 INDEX_VERSION = "cn-text-index.v4"
 LOOKBACK = {"company_news": 7, "background_news": 3, "event": 30, "periodic": 180}
+REPORT_PERIOD_ORDER = {"第一季度": 1, "半年度": 2, "第三季度": 3, "年度": 4}
 VERSION_RULE = "release-date-or-exact-original.v1"
 EVENT_UPDATE = re.compile(r"(?:的)?(进展|终止|取消|更正|修正|修订|补充|澄清)(?:的)?(?:公告|说明)?$")
 UTC_TS = pa.timestamp("us", tz="UTC")
@@ -434,11 +436,9 @@ def normalize(con, numeric, capture, scopes, project, external, known, budget, c
             status = row["parse_status"]
             version_group = doc_id
             issuer = next((link[1] for link in relations if link[0] == "issuer"), None)
-            if issuer and row["document_class"] == "periodic":
-                period = re.search(r"(20\d{2})\s*年\s*(年度|半年度|第一季度|第三季度|中期|[一三]季)", row["title"])
-                if period:
-                    term = {"中期": "半年度", "一季": "第一季度", "三季": "第三季度"}.get(period[2], period[2])
-                    version_group = sha(f"{issuer}|{period[1]}|{term}".encode())[:32]
+            if issuer and row["document_class"] == "periodic" and (period := reporting_period(row["title"])):
+                year, term = period
+                version_group = sha(f"{issuer}|{year}|{term}".encode())[:32]
             previous = prior_versions.get(version_group)
             supersedes = previous[0] if previous and available and previous[1] < available and (
                 version_group == doc_id or bool(CORRECTION.search(row["title"]))) else None
@@ -502,7 +502,7 @@ def normalize(con, numeric, capture, scopes, project, external, known, budget, c
                     entities.write(day.year if day else 0, dict(doc_version_id=ref, entity_type=kind,
                         entity_id=entity, relation_type=relation, match_method=method, identity_version=ASSOCIATION_VERSION))
                 if selected:
-                    summaries.append({k: out[k] for k in ("doc_version_id", "kind", "published_local_day", "available_at",
+                    summaries.append({k: out[k] for k in ("doc_version_id", "kind", "provider", "title", "published_local_day", "available_at",
                         "document_class", "duplicate_group", "version_group", "input_text", "input_tokens",
                         "correction_or_progress", "evidence_keys", "input_parts", "input_heading")}
                         | {"relations": links, "facts": n_kept})
@@ -547,6 +547,11 @@ def coverage_points(scopes, states, external_audit, output, capture, news_start)
 class Selector:
     def __init__(self, documents, budget, version):
         self.docs = {d["doc_version_id"]: d for d in documents}
+        self.reporting_periods = {}
+        for document in self.docs.values():
+            if document["document_class"] == "periodic" and (period := reporting_period(document.get("title", ""))):
+                year, term = period
+                self.reporting_periods[document["doc_version_id"]] = (int(year), REPORT_PERIOD_ORDER[term])
         self.budget = budget
         self.version = version
         self.calendar = defaultdict(lambda: defaultdict(list))
@@ -567,10 +572,19 @@ class Selector:
                     if doc["available_at"] <= cutoff:
                         self.calendar[(day, cutoff)][(entity_type, entity_id)].append(doc["doc_version_id"])
 
-    @staticmethod
-    def _priority(doc):
+    def _priority(self, doc):
         tier = {"news": 1, "periodic": 0, "event": 2}[doc["document_class"]]
-        return tier, doc["correction_or_progress"], doc["available_at"], doc["facts"], doc["doc_version_id"]
+        update = doc["document_class"] != "periodic" and doc["correction_or_progress"]
+        period = self.reporting_periods.get(doc["doc_version_id"], (0, 0))
+        return tier, update, doc["available_at"], period, doc["facts"], doc["doc_version_id"]
+
+    @staticmethod
+    def _version_priority(doc):
+        periodic = doc["document_class"] == "periodic"
+        original = doc.get("provider") in {"CNINFO", "SSE-disclosure", "SZSE-disclosure", "BSE-disclosure"}
+        return (doc["available_at"], periodic and doc["correction_or_progress"],
+                periodic and "报告摘要" not in doc.get("title", ""), periodic and original,
+                doc["facts"], doc["doc_version_id"])
 
     @lru_cache(maxsize=16384)
     def select(self, modality, direct_refs, background_refs):
@@ -579,7 +593,7 @@ class Selector:
         families = {}
         for doc in candidates:
             group = doc["version_group"]
-            if group not in families or self._priority(doc)[2:] > self._priority(families[group])[2:]:
+            if group not in families or self._version_priority(doc) > self._version_priority(families[group]):
                 families[group] = doc
         ranked = sorted(families.values(), key=lambda d: (d["doc_version_id"] in direct, *self._priority(d)), reverse=True)
         chosen = []
@@ -587,13 +601,12 @@ class Selector:
         blocks = []
         groups = set()
         seen_facts = set()
-        periodic = False
         backgrounds = 0
         tokens = 0
         for doc in ranked:
             key = doc["doc_version_id"]
             keys = doc.get("evidence_keys") or ()
-            if (not keys and doc["duplicate_group"] in groups) or (doc["document_class"] == "periodic" and periodic):
+            if not keys and doc["duplicate_group"] in groups:
                 continue
             wanted = tuple(i for i, item in enumerate(keys) if item not in seen_facts)
             if keys and not wanted:
@@ -620,15 +633,17 @@ class Selector:
             blocks.append(block)
             groups.add(doc["duplicate_group"])
             seen_facts.update(keys[i] for i in (subset or range(len(keys))))
-            periodic |= doc["document_class"] == "periodic"
             backgrounds += is_background
             tokens = cost
         return tuple(chosen), tuple(excerpt_lists), tokens
 
     @lru_cache(maxsize=16384)
     def choice(self, direct, background):
-        news, news_parts, n = self.select("news", direct, background)
-        announcements, announcement_parts, a = self.select("announcement", direct, ())
+        company_news = tuple(ref for ref in direct if self.docs[ref]["kind"] == "news")
+        background_news = tuple(ref for ref in background if self.docs[ref]["kind"] == "news")
+        company_announcements = tuple(ref for ref in direct if self.docs[ref]["kind"] == "announcement")
+        news, news_parts, n = self.select("news", company_news, background_news)
+        announcements, announcement_parts, a = self.select("announcement", company_announcements, ())
         selection = sha(json.dumps([news, news_parts, n, announcements, announcement_parts, a],
                                    separators=(",", ":")).encode())
         return news, announcements, n, a, selection, news_parts, announcement_parts
@@ -668,7 +683,8 @@ def index_samples(con, numeric, output, selector, coverage, sample_range, previo
     reused = 0
     doc_digests = {ref: sha(json.dumps([d["input_text"], d.get("input_parts"), d.get("evidence_keys"),
                                       d["duplicate_group"], d["version_group"], d["correction_or_progress"],
-                                      d["available_at"].isoformat(), d["kind"], d["document_class"],
+                                      d["available_at"].isoformat(), d["kind"], d["document_class"], d["facts"],
+                                      d.get("provider"), d.get("title"),
                                       d["published_local_day"].isoformat()], ensure_ascii=False).encode())
                    for ref, d in selector.docs.items()}
     prior_months = read_json(previous / "manifest.json").get("month_receipts", {}) if previous else {}
