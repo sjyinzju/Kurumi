@@ -7,7 +7,7 @@
     "fixed_validation_originals": 0,
     "external_benchmarks": [],
     "a100_external_benchmarks": [],
-    "first_ashare": false,
+    "first_ashare": true,
     "hf_archive_attested": false,
     "first_both": false,
     "fully_closed": false
@@ -20,9 +20,10 @@
     "a100-direct-sha256sums.txt": "859fdc4132a6f6e1c9d55da151fcc1e62a14c9f8467cf109d48fbbaae1ad4a74",
     "execution-code.tar.gz": "96886e669d3a90dca4f32afd7d5de04625b5e1783ab1c796a049b4761670471a",
     "execution.json": "d0ddea9c6c74feb159ecaf15204a5f04764820eb030c7b9d93079aa60d605148",
+    "first-ashare.json": "834ff8f90438906ef99f978999b0a0a74d2a3d03db53750f27a7bee6d55b9fd4",
     "gb10-received.json": "acb29cdc8556fd9ab41e402696c2006f9f49147cc122a92ae01bea4eb9a312e7",
     "model_manifest.json": "2d570d47a799c5517951f62fe2e5eec7bc9db9ba7bbc0254967fed9a09739bad",
-    "report.md": "90c0630cfeb37a51a3096f63781d9d67f22b0c96a736909c1e56c6e419426c08",
+    "report.md": "336a924d42932c131e66a0266f67c33d5b65408ee939d2e62f76b4ab6fc9f81c",
     "single-or-dual.sh": "091d9a3be36245082865da818a235001fa0627ada4235bad4430b5c227d1cc4e"
   }
 }

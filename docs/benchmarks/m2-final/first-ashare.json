@@ -1,0 +1,69 @@
+{
+  "run_id": "m2-a1004-20261128T073527Z",
+  "gb10_received_verified": true,
+  "a100_handoff_sha256": "cfe3f9996d0cbdd5ebf32ca2d567e5eae37f89f193e6544871e07ce2986c9e38",
+  "model_manifest_sha256": "2d570d47a799c5517951f62fe2e5eec7bc9db9ba7bbc0254967fed9a09739bad",
+  "receipt_sha256": "acb29cdc8556fd9ab41e402696c2006f9f49147cc122a92ae01bea4eb9a312e7",
+  "source_archive_sha256": "35ca1851d9483b3733ffa5393019ffa0354473c6d3430a49caba63611de26570",
+  "selected_checkpoint": "update-004800",
+  "selected_update": 4800,
+  "trained_originals": 38400,
+  "weights_sha256": {
+    "lora": "8a8bb2fea70a418195f63c9f3617a36f62ababd0444c46ecf53a44c12c875c73",
+    "readout": "78ee3f1ac543a4b680735e42b0de6bef821247c810b6ea73e08b8fc85a1dd5d7"
+  },
+  "probe_sha256": {
+    "probe.json": "208d534fa6412b7bd7a99c1c5ca7d039cca2e19b01a72c3129d1ce6810b98165",
+    "probe.plan.zlib": "9950dd73a3df0ebedbf9e8e3a1d4539da5a759e19ed3e74886e2373b0c6c1306"
+  },
+  "selected_a100_validation": {
+    "originals": 3000,
+    "metrics_sha256": "ef604dd38e7c3c478631166e5a8f5fdc9c099df914ea38dfb723625fe1995676",
+    "predictions_sha256": "308ce7fc40ed643cfd4a837375627731dd3cdd284a217e3d76805a48d35898a1"
+  },
+  "eval_run_id": "m2-eval-20261128T073527Z",
+  "model_loaded": true,
+  "first_valid_prediction_written": true,
+  "prediction_path": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-final-20261128T073527Z/ashare/m2_final/predictions.sqlite",
+  "prediction_sample_id": "CN|CN-301122.SZ|2024-10-22",
+  "prediction_stage": "calibration",
+  "prediction_batch": 1,
+  "prediction_logits_sha256": "29011d6fa997d74ca8bf857b770e1b4fa7726252adb9d8a2e9215e3e1d4904d1",
+  "prediction_written_at": "2026-11-30T04:44:14.232579+00:00",
+  "slurm_job_id": "4498",
+  "probe": {
+    "sample_id": "CN|CN-603788.SH|2024-03-08",
+    "max_abs_probability_delta": 0.00654187798500061,
+    "atol": 0.02,
+    "rtol": 0.02,
+    "probabilities": [
+      [
+        0.028422165662050247,
+        0.21657414734363556,
+        0.2459692507982254,
+        0.039531607180833817,
+        0.2504400312900543,
+        0.1794079691171646,
+        0.03965478017926216
+      ],
+      [
+        0.021936040371656418,
+        0.24011482298374176,
+        0.26496899127960205,
+        0.012355049140751362,
+        0.24872027337551117,
+        0.17710869014263153,
+        0.03479616343975067
+      ],
+      [
+        0.02272801101207733,
+        0.27002397179603577,
+        0.26981133222579956,
+        0.006544929463416338,
+        0.23093201220035553,
+        0.16132110357284546,
+        0.0386386439204216
+      ]
+    ]
+  }
+}
