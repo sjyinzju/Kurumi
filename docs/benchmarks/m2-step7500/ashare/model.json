@@ -1,0 +1,335 @@
+{
+  "model": {
+    "schema": "kurumi-ashare-return-v1",
+    "model_key": "m2_step7500",
+    "model": {
+      "repo_id": "MachinePulseAI/karpo-decision-31B",
+      "revision": "b8e6fd7463cea8662c556d6257955d7ef9c10d19",
+      "provenance_sha256": "a5fd5df3146f085b516fe9088e2231a00e1c19434e4148d459360399f4a0aed7",
+      "readout_sha256": "ccb630d849aed395b9a61cf72cd375cf6f91ccd133998df691cc7185aa82b90a",
+      "native_revision": "6600011eb5cf46232d056ec0717dc726146d29de",
+      "tokenizer_sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+      "tokenizer_revision": "b36640b5450552ac96f908c71664932e4fa79485a9a5422436a779230eeb1bff",
+      "final": {
+        "run_id": "m2-a1004-20261128T073527Z",
+        "eval_run_id": "m2-step7500-20261130",
+        "gb10_received_verified": true,
+        "hf_complete_commit": "51c1a54593705af6515d25b98039db54cfde0c0e",
+        "model_manifest_sha256": "b38294cf36cf33b6171b7b823e96f9d09ebab7781434d6f1f6bc7bc3f105394b",
+        "receipt_sha256": "ac903210f98a051a91b7ab64891665759f2539a0193e6fc9b278272e2a0bb496",
+        "source_archive_sha256": "35ca1851d9483b3733ffa5393019ffa0354473c6d3430a49caba63611de26570",
+        "selected_checkpoint": "update-007500",
+        "selected_update": 7500,
+        "trained_originals": 60000,
+        "weights_sha256": {
+          "lora": "ff48bca61739b5ab3fbdcc117f33807781648b578cf1a71e0ca6f53abeaebb6f",
+          "readout": "c1bbbf19a591b48972f6eb60e26313e2790ff5a31aa82f50d0c08989478790f6"
+        },
+        "probe_sha256": {
+          "probe.json": "24751e544afe7e28b5bb80733dcaaa26619e9b779c7ca8c40bbb2bbda59ab5e0",
+          "probe.plan.zlib": "9950dd73a3df0ebedbf9e8e3a1d4539da5a759e19ed3e74886e2373b0c6c1306"
+        },
+        "selected_a100_validation": {
+          "originals": 3000,
+          "metrics_sha256": "eca6d6d34ff8f152d8db6074d60bbcf6601dcc92bb5e2ea1201f377673dc8e86",
+          "predictions_sha256": "183adaaef0afb66f35dad763357b08cfa0b97b93e6640580ee80da3f61699f91"
+        }
+      }
+    },
+    "inputs": {
+      "selection.json": "2fca991ee982ebdb252d59d72dca181a0c6b0bb9fd14403cd9e6604f9edc2e52",
+      "samples.parquet": "ec1e3a5ae5ac9aa107d2ca4e8add3b8d5a094dd987cbca756e15a32155294131",
+      "native.sqlite": "55536a24455bb79ad72827de45ee873ebc55773b5007bfdad4e4b2b7999f135b"
+    },
+    "runner_sha256": "f6ee8e6f4f3e0ced561e61d2fd21083eb4256a5f9a04354da12588f1069a7905",
+    "runtime": {
+      "capability": [
+        12,
+        1
+      ],
+      "cuda": "13.0",
+      "memory_bytes": 130594160640,
+      "name": "NVIDIA GB10",
+      "torch": "2.14.1+cu130",
+      "transformers": "5.17.0"
+    },
+    "probe": {
+      "sample_id": "CN|CN-603788.SH|2024-03-08",
+      "max_abs_probability_delta": 0.007463693618774414,
+      "atol": 0.02,
+      "rtol": 0.02,
+      "probabilities": [
+        [
+          0.01885930635035038,
+          0.2123125195503235,
+          0.28080204129219055,
+          0.022183284163475037,
+          0.269532173871994,
+          0.1695963740348816,
+          0.02671428956091404
+        ],
+        [
+          0.018374504521489143,
+          0.2517416477203369,
+          0.2981448471546173,
+          0.006762491073459387,
+          0.2472933828830719,
+          0.15474633872509003,
+          0.02293672040104866
+        ],
+        [
+          0.03074631094932556,
+          0.3812134861946106,
+          0.30431389808654785,
+          0.0025701841805130243,
+          0.16953295469284058,
+          0.09168864041566849,
+          0.01993451826274395
+        ]
+      ]
+    },
+    "precision": {
+      "backbone": "torch.bfloat16",
+      "readout": "torch.float32"
+    },
+    "checkpoint_choice_temperature": 1.0,
+    "execution": {
+      "attention": "native",
+      "pack_tokens": 4096,
+      "originals": 12,
+      "pack_count": 12,
+      "tokens": 35590,
+      "seconds": 39.454741885885596,
+      "originals_per_second": 0.30414595119409055,
+      "tokens_per_second": 902.0462002498068,
+      "max_logit_delta": 0.0,
+      "mean_logit_delta": 0.0,
+      "max_probability_delta": 0.0,
+      "peak_reserved_bytes": 66051899392,
+      "accepted": true
+    }
+  },
+  "throughput": {
+    "model": "m2_step7500",
+    "stage": "complete",
+    "selected": 8000,
+    "counts": {
+      "calibration": 2000,
+      "test_priority": 1000,
+      "test_remaining": 5000
+    },
+    "batches": 8000,
+    "tokens": 23460432,
+    "seconds": 26004.81563539477,
+    "forward_seconds": 25999.503251454327,
+    "updated_at": "2026-11-30T14:17:02.115045+00:00",
+    "job": "4500",
+    "restart": 2,
+    "node": "pgx04",
+    "originals_per_second": 0.30763532847782693,
+    "tokens_per_second": 902.1572130689652,
+    "ledger_sha256": "d77b0b2de9b2563638d14c125c01f708393eccf4f2cdf5a993e2c6b20cd15a3e"
+  },
+  "profile": {
+    "identity": {
+      "schema": "kurumi-ashare-return-v1",
+      "model_key": "m2_step7500",
+      "model": {
+        "repo_id": "MachinePulseAI/karpo-decision-31B",
+        "revision": "b8e6fd7463cea8662c556d6257955d7ef9c10d19",
+        "provenance_sha256": "a5fd5df3146f085b516fe9088e2231a00e1c19434e4148d459360399f4a0aed7",
+        "readout_sha256": "ccb630d849aed395b9a61cf72cd375cf6f91ccd133998df691cc7185aa82b90a",
+        "native_revision": "6600011eb5cf46232d056ec0717dc726146d29de",
+        "tokenizer_sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+        "tokenizer_revision": "b36640b5450552ac96f908c71664932e4fa79485a9a5422436a779230eeb1bff",
+        "final": {
+          "run_id": "m2-a1004-20261128T073527Z",
+          "eval_run_id": "m2-step7500-20261130",
+          "gb10_received_verified": true,
+          "hf_complete_commit": "51c1a54593705af6515d25b98039db54cfde0c0e",
+          "model_manifest_sha256": "b38294cf36cf33b6171b7b823e96f9d09ebab7781434d6f1f6bc7bc3f105394b",
+          "receipt_sha256": "ac903210f98a051a91b7ab64891665759f2539a0193e6fc9b278272e2a0bb496",
+          "source_archive_sha256": "35ca1851d9483b3733ffa5393019ffa0354473c6d3430a49caba63611de26570",
+          "selected_checkpoint": "update-007500",
+          "selected_update": 7500,
+          "trained_originals": 60000,
+          "weights_sha256": {
+            "lora": "ff48bca61739b5ab3fbdcc117f33807781648b578cf1a71e0ca6f53abeaebb6f",
+            "readout": "c1bbbf19a591b48972f6eb60e26313e2790ff5a31aa82f50d0c08989478790f6"
+          },
+          "probe_sha256": {
+            "probe.json": "24751e544afe7e28b5bb80733dcaaa26619e9b779c7ca8c40bbb2bbda59ab5e0",
+            "probe.plan.zlib": "9950dd73a3df0ebedbf9e8e3a1d4539da5a759e19ed3e74886e2373b0c6c1306"
+          },
+          "selected_a100_validation": {
+            "originals": 3000,
+            "metrics_sha256": "eca6d6d34ff8f152d8db6074d60bbcf6601dcc92bb5e2ea1201f377673dc8e86",
+            "predictions_sha256": "183adaaef0afb66f35dad763357b08cfa0b97b93e6640580ee80da3f61699f91"
+          }
+        }
+      },
+      "inputs": {
+        "selection.json": "2fca991ee982ebdb252d59d72dca181a0c6b0bb9fd14403cd9e6604f9edc2e52",
+        "samples.parquet": "ec1e3a5ae5ac9aa107d2ca4e8add3b8d5a094dd987cbca756e15a32155294131",
+        "native.sqlite": "55536a24455bb79ad72827de45ee873ebc55773b5007bfdad4e4b2b7999f135b"
+      },
+      "runner_sha256": "f6ee8e6f4f3e0ced561e61d2fd21083eb4256a5f9a04354da12588f1069a7905",
+      "runtime": {
+        "name": "NVIDIA GB10",
+        "capability": [
+          12,
+          1
+        ],
+        "cuda": "13.0",
+        "memory_bytes": 130594160640,
+        "torch": "2.14.1+cu130",
+        "transformers": "5.17.0"
+      }
+    },
+    "sample_ids": [
+      "CN|CN-301122.SZ|2024-10-22",
+      "CN|CN-000338.SZ|2024-09-25",
+      "CN|CN-301046.SZ|2024-09-19",
+      "CN|CN-000507.SZ|2024-09-18",
+      "CN|CN-000901.SZ|2024-08-01",
+      "CN|CN-300287.SZ|2024-08-28",
+      "CN|CN-000576.SZ|2024-12-12",
+      "CN|CN-600959.SH|2024-08-28",
+      "CN|CN-300276.SZ|2024-10-17",
+      "CN|CN-301171.SZ|2024-10-29",
+      "CN|CN-002083.SZ|2024-07-15",
+      "CN|CN-300340.SZ|2024-07-31"
+    ],
+    "reference": {
+      "attention": "native",
+      "pack_tokens": 4096
+    },
+    "candidates": [
+      {
+        "attention": "native",
+        "pack_tokens": 4096,
+        "originals": 12,
+        "pack_count": 12,
+        "tokens": 35590,
+        "seconds": 39.454741885885596,
+        "originals_per_second": 0.30414595119409055,
+        "tokens_per_second": 902.0462002498068,
+        "max_logit_delta": 0.0,
+        "mean_logit_delta": 0.0,
+        "max_probability_delta": 0.0,
+        "peak_reserved_bytes": 66051899392,
+        "accepted": true
+      },
+      {
+        "attention": "native",
+        "pack_tokens": 8192,
+        "originals": 12,
+        "pack_count": 6,
+        "tokens": 35590,
+        "seconds": 38.89090901007876,
+        "originals_per_second": 0.30855540036079243,
+        "tokens_per_second": 915.1238915700502,
+        "max_logit_delta": 0.10621452331542969,
+        "mean_logit_delta": 0.018634168431162834,
+        "max_probability_delta": 0.015523895621299744,
+        "peak_reserved_bytes": 66959966208,
+        "accepted": false
+      },
+      {
+        "attention": "native",
+        "pack_tokens": 16384,
+        "originals": 12,
+        "pack_count": 3,
+        "tokens": 35590,
+        "seconds": 39.1890009669587,
+        "originals_per_second": 0.30620836724359274,
+        "tokens_per_second": 908.162982516622,
+        "max_logit_delta": 0.1640338897705078,
+        "mean_logit_delta": 0.020441660657525063,
+        "max_probability_delta": 0.016977697610855103,
+        "peak_reserved_bytes": 72502738944,
+        "accepted": false
+      },
+      {
+        "attention": "native",
+        "pack_tokens": 24576,
+        "originals": 12,
+        "pack_count": 2,
+        "tokens": 35590,
+        "seconds": 38.50151441292837,
+        "originals_per_second": 0.31167605178591457,
+        "tokens_per_second": 924.3792235883917,
+        "max_logit_delta": 0.15675926208496094,
+        "mean_logit_delta": 0.019289787858724594,
+        "max_probability_delta": 0.01600205898284912,
+        "peak_reserved_bytes": 72957820928,
+        "accepted": false
+      },
+      {
+        "attention": "triton",
+        "pack_tokens": 4096,
+        "originals": 12,
+        "pack_count": 12,
+        "tokens": 35590,
+        "seconds": 39.30364807508886,
+        "originals_per_second": 0.3053151701611574,
+        "tokens_per_second": 905.5139088362993,
+        "max_logit_delta": 0.1030731201171875,
+        "mean_logit_delta": 0.016934901475906372,
+        "max_probability_delta": 0.0120420902967453,
+        "peak_reserved_bytes": 65083015168,
+        "accepted": false
+      },
+      {
+        "attention": "triton",
+        "pack_tokens": 8192,
+        "originals": 12,
+        "pack_count": 6,
+        "tokens": 35590,
+        "seconds": 38.66824926575646,
+        "originals_per_second": 0.3103321259136206,
+        "tokens_per_second": 920.393363438813,
+        "max_logit_delta": 0.23076629638671875,
+        "mean_logit_delta": 0.017732378095388412,
+        "max_probability_delta": 0.021479427814483643,
+        "peak_reserved_bytes": 66959966208,
+        "accepted": false
+      },
+      {
+        "attention": "triton",
+        "pack_tokens": 16384,
+        "originals": 12,
+        "pack_count": 3,
+        "tokens": 35590,
+        "seconds": 37.47834349190816,
+        "originals_per_second": 0.3201849089885972,
+        "tokens_per_second": 949.6150759086812,
+        "max_logit_delta": 0.10097503662109375,
+        "mean_logit_delta": 0.015802882611751556,
+        "max_probability_delta": 0.00872531533241272,
+        "peak_reserved_bytes": 72502738944,
+        "accepted": false
+      }
+    ],
+    "chosen": {
+      "attention": "native",
+      "pack_tokens": 4096,
+      "originals": 12,
+      "pack_count": 12,
+      "tokens": 35590,
+      "seconds": 39.454741885885596,
+      "originals_per_second": 0.30414595119409055,
+      "tokens_per_second": 902.0462002498068,
+      "max_logit_delta": 0.0,
+      "mean_logit_delta": 0.0,
+      "max_probability_delta": 0.0,
+      "peak_reserved_bytes": 66051899392,
+      "accepted": true
+    },
+    "validation": {
+      "max_logit_delta": 0.05,
+      "mean_logit_delta": 0.012,
+      "max_probability_delta": 0.01
+    }
+  }
+}

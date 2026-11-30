@@ -1,0 +1,14 @@
+{
+  "state": "COMPLETE",
+  "hf_complete_commit": "51c1a54593705af6515d25b98039db54cfde0c0e",
+  "run_id": "m2-a1004-20261128T073527Z",
+  "model_manifest_sha256": "b38294cf36cf33b6171b7b823e96f9d09ebab7781434d6f1f6bc7bc3f105394b",
+  "selected_checkpoint": "update-007500",
+  "selected_update": 7500,
+  "calibration_originals": 2000,
+  "test_originals": 6000,
+  "result_manifest": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-step7500-20261130/ashare-score/result_manifest.json",
+  "result_manifest_sha256": "e32cdbef9ec9ab6019981bfe16f39f1fc2d984cc7b9ad3ae12ad687ccd77c6f2",
+  "ledger": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-step7500-20261130/ashare-score/prediction-ledger.sqlite",
+  "ledger_sha256": "d77b0b2de9b2563638d14c125c01f708393eccf4f2cdf5a993e2c6b20cd15a3e"
+}

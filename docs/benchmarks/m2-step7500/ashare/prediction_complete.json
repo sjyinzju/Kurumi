@@ -1,0 +1,21 @@
+{
+  "model": "m2_step7500",
+  "stage": "complete",
+  "selected": 8000,
+  "counts": {
+    "calibration": 2000,
+    "test_priority": 1000,
+    "test_remaining": 5000
+  },
+  "batches": 8000,
+  "tokens": 23460432,
+  "seconds": 26004.81563539477,
+  "forward_seconds": 25999.503251454327,
+  "updated_at": "2026-11-30T14:17:02.115045+00:00",
+  "job": "4500",
+  "restart": 2,
+  "node": "pgx04",
+  "originals_per_second": 0.30763532847782693,
+  "tokens_per_second": 902.1572130689652,
+  "ledger_sha256": "d77b0b2de9b2563638d14c125c01f708393eccf4f2cdf5a993e2c6b20cd15a3e"
+}

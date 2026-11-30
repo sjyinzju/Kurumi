@@ -1,0 +1,28 @@
+{
+  "state": "COMPLETE",
+  "hf_complete_commit": "51c1a54593705af6515d25b98039db54cfde0c0e",
+  "run_id": "m2-a1004-20261128T073527Z",
+  "model_manifest_sha256": "b38294cf36cf33b6171b7b823e96f9d09ebab7781434d6f1f6bc7bc3f105394b",
+  "selected_checkpoint": "update-007500",
+  "selected_update": 7500,
+  "inputs": {
+    "selection.json": "2fca991ee982ebdb252d59d72dca181a0c6b0bb9fd14403cd9e6604f9edc2e52",
+    "samples.parquet": "ec1e3a5ae5ac9aa107d2ca4e8add3b8d5a094dd987cbca756e15a32155294131",
+    "native.sqlite": "55536a24455bb79ad72827de45ee873ebc55773b5007bfdad4e4b2b7999f135b"
+  },
+  "calibration_originals": 2000,
+  "test_originals": 6000,
+  "files_sha256": {
+    "metrics.csv": "72621d53253beac17b3a2b11d5ac0ce22f9897a19b85c2411bcde937c6b4aa5f",
+    "metrics.json": "a89286328e1634dd5edf284ffdb1ffba0651ceaee45a77162b8fe30be456e894",
+    "model.json": "150e84cb3b38d79423cd644c2d0a37241db435a17e1ca80ca359ee441a48e14a",
+    "paired.json": "a06becc9b8b36e911f417ff4d3e71a9f059d7793c1425d88c2eb3de988f5f7b6",
+    "paired_samples.parquet": "e131d22bbf77c0b60c601bbc789438cd2b8c1420c6a8d448f53fd4bd60d4adcf",
+    "prediction-ledger.sqlite": "d77b0b2de9b2563638d14c125c01f708393eccf4f2cdf5a993e2c6b20cd15a3e",
+    "prediction_complete.json": "125bee3ac55a531e83bc528c6c247dfad6fabd612cf010443aef4ff62805a9b7",
+    "predictions_m2_step7500.parquet": "5c73f9c0cd0a55b80022b482bfeb1012b979de0cd697f8d0d9a80a2067436098",
+    "report.md": "8087586a1d62052d79cc0cf103bf41c7e61abcdec4965430c47c0c0fbb490d64",
+    "temperatures.json": "bbb1fa920a2ad3f452efda131c1d06e6838f6f1dcfe04d85cf6af69fcaf77023",
+    "throughput_batches.csv": "f7d33247e0e61aa86e17598ee80e67b4689076f5d9eddacf7a2e1624e4bba96a"
+  }
+}

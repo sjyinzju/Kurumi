@@ -1,0 +1,19 @@
+{
+  "run_id": "m2-a1004-20261128T073527Z",
+  "model_manifest_sha256": "b38294cf36cf33b6171b7b823e96f9d09ebab7781434d6f1f6bc7bc3f105394b",
+  "hf_complete_commit": "51c1a54593705af6515d25b98039db54cfde0c0e",
+  "selected_update": 7500,
+  "source_checkpoint": "validation/update-007500",
+  "eval_run_id": "m2-step7500-20261130",
+  "state": "COMPLETE",
+  "lanes": {
+    "external": {
+      "path": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-step7500-20261130/external-complete.json",
+      "sha256": "b218d0b2636ca2e6941d64d34898cedc12d4ab08f8496285a5946a19deb928f4"
+    },
+    "ashare": {
+      "path": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-step7500-20261130/ashare-complete.json",
+      "sha256": "c598376454ab6239e9dae6394d3ffbfbd94f4791b6a2b70f1f702fc797e563e6"
+    }
+  }
+}

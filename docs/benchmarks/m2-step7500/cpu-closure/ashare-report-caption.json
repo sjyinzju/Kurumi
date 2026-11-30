@@ -1,0 +1,7 @@
+{
+  "schema": "kurumi-step7500-report-caption-v1",
+  "file": "scripts/score_m2_final_ashare.py",
+  "original_sha256": "aa7c7b70173d298c393496d9fcef18426f7a30ee3a00fd848b111c8137c2aa79",
+  "active_sha256": "af68bcde5207a13c0dc57524b0ea182b6eea6c4f29efdc6624c925781f854b04",
+  "changed": "A-share report text labels the terminal checkpoint independently of the selected best"
+}
