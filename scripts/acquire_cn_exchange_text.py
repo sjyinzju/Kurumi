@@ -154,7 +154,8 @@ def main():
         print(scope["scope_key"], scope["query_status"], scope["returned_count"],
               {state: n for (_, state), n in counts.items()}, flush=True)
         source = config.exchange + "-disclosure"
-        if counts.get((source, "deferred_after_repeated_transport_failure")) or counts.get((source, "HTTP_429")):
+        if (counts.get((source, "deferred_after_repeated_transport_failure")) or counts.get((source, "HTTP_429"))
+                or counts.get((source, "publisher_javascript_gate"), 0) >= config.workers * 3):
             print(f"Attachment acquisition deferred for {source}; dated directory receipts retained", flush=True)
             break
 

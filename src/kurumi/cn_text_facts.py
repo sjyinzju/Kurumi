@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from .cn_text_corpus import ECONOMIC, SPACE, evidence_spans, normalized_body, source_metadata
 from .cn_text_sources import sha
 
-EVIDENCE_VERSION = "cn-company-evidence.v6"
+EVIDENCE_VERSION = "cn-company-evidence.v7"
 LIMITS = {
     "conservative": {"news": 920, "event": 880, "periodic": 740},
     "compact": {"news": 256, "event": 288, "periodic": 224},
@@ -22,7 +22,7 @@ PREDICATE = re.compile(
     r"公开谴责|通报批评|监管警示|公开认定|出具.{0,30}(?:审计|保留|否定)意见|"
     r"退市|停牌|复牌|风险警示|撤销|终止|取消|减值|计提|核销|"
     r"调整|更正|修订|上修|下修|预计|预亏|扭亏|减少|增加|增长|下降|亏损|"
-    r"实现|录得|达到|降至|升至|获批|批准|通过|决定|授信|发行|募集|"
+    r"实现|录得|达到|降至|升至|获批|批准|通过|决定|授信|发行|募集|认购|"
     r"达成|开发|许可|突破|获得|接获|收到|接到|完成|验收|供应(?!链|商|端|体系)|受理|确认|承诺|拖欠|"
     r"(?:营业(?:总)?收入|净利(?:润)?|现金流净额)(?:同比|为|达)"
 )
@@ -87,6 +87,14 @@ ISSUER_DISCLOSURE = re.compile(
 )
 ARCHIVE_ARTICLE_MARKER = re.compile(r"(?<![=])={5,}\s*文章(?:里面的图片|内容)(?:end)?\s*={5,}", re.I)
 DECLARED_OUTCOME = re.compile(r"主要产品为|已经应用(?:到|于)|(?:已|正常)量产交付")
+COMPANY_FORM = re.compile(r"(?:(?:生物|医药|制药|科技|集团)|[（(]集团[）)])?"
+                          r"(?:股份(?:有限)?公司|有限责任公司|有限公司)")
+PROFIT_COMPOSITION = re.compile(r"(?:营业收入|净利润|盈利|现金流|毛利)[，, ]{0,3}"
+                                r"(?:几乎全部|主要|全部|绝大部分)(?:来自|来源于|依赖)")
+FORECAST_REVISION = re.compile(r"(?:预计业绩|业绩预告|业绩快报)[^。！？；]{0,18}"
+                               r"(?:进行了修正|予以修正|作出修正|已修正)")
+PLACEMENT_AMOUNT = re.compile(r"(?:认购|获配)[^。！？；]{0,15}\d[\d,.]*\s*(?:亿|万)"
+                              r"(?:元|股|份)?(?=[，,。；;]|\s|$)")
 CONTRACT_RISK = re.compile(
     r"^(?:若|如若|如果|一旦)[^。！？]{0,64}(?:合同|协议|交易|项目)"
     r"(?=[^。！？]{0,100}(?:费用|支出|成本|损失|赔偿))"
@@ -134,7 +142,8 @@ def normal_literal(text):
 def substantive(text):
     if len(text) < 12 or CHROME.search(text) or VOTE_TURNOUT.fullmatch(text):
         return False
-    if DISCLOSED_OUTCOME.search(text) or CONTRACT_RISK.search(text):
+    if (DISCLOSED_OUTCOME.search(text) or CONTRACT_RISK.search(text) or FORECAST_REVISION.search(text)
+            or (PLACEMENT_AMOUNT.search(text) and re.search(r"发行|债券|定增|配售", text))):
         return True
     subject = SUBJECT.search(text)
     if MARKET_ONLY.search(text) and not OPERATING_SUBJECT.search(text) and not ECONOMIC.search(text):
@@ -306,10 +315,23 @@ def shared_outcomes(text, matches):
         group = []
 
 
+def news_mentions(text, identity, day):
+    """Keep a listed issuer's legal suffix with its name before checking for co-actors."""
+    matches = []
+    legal_end = 0
+    for start, end, issuer, name in identity.mentions(text, day):
+        if start < legal_end:
+            continue
+        if legal_form := COMPANY_FORM.match(text, end):
+            end = legal_end = legal_form.end()
+        matches.append((start, end, issuer, name))
+    return matches
+
+
 def news_actors(text, identity, day, matches=None):
     text = unicodedata.normalize("NFKC", text)
     if matches is None:
-        matches = identity.mentions(text, day)
+        matches = news_mentions(text, identity, day)
     if not matches:
         return ()
     actors = dict(shared_outcomes(text, matches))
@@ -324,6 +346,8 @@ def news_actors(text, identity, day, matches=None):
                                    for pos, _, other, _ in matches)
             if published and not competing_issuer and substantive(text):
                 verb = published
+            elif not competing_issuer and (composition := PROFIT_COMPOSITION.search(lead)):
+                verb = composition
             elif BUSINESS_CONTEXT.search(text):
                 verb = OBSERVED_ACTION.search(lead)
         localized = re.split(r"[,，；。！？]", lead, maxsplit=1)[0]
@@ -352,7 +376,7 @@ def news_actors(text, identity, day, matches=None):
 
 def news_units(body, span, identity, day):
     start, end, page, text = span
-    matches = identity.mentions(unicodedata.normalize("NFKC", text), day)
+    matches = news_mentions(unicodedata.normalize("NFKC", text), identity, day)
     if len({m[2] for m in matches}) <= 1:
         yield span, news_actors(text, identity, day, matches), bool(matches)
         return
@@ -360,16 +384,16 @@ def news_units(body, span, identity, day):
     statements = []
     clauses = re.finditer(r"[^；;]+[；;]*", literal) if re.search(r"[；;]", literal) else ()
     for clause in clauses:
-        text = prose_text(clause[0])
-        normalized = unicodedata.normalize("NFKC", text)
-        named = identity.mentions(normalized, day)
+        clause_text = prose_text(clause[0])
+        normalized = unicodedata.normalize("NFKC", clause_text)
+        named = news_mentions(normalized, identity, day)
         if (not named or normalized[:named[0][0]].strip(" “\"") or
                 not NAMED_STATEMENT.match(normalized[named[0][1]:]) or
-                not (substantive(text) or DECLARED_OUTCOME.search(text))):
+                not (substantive(clause_text) or DECLARED_OUTCOME.search(clause_text))):
             statements.clear()
             break
         _, _, issuer, name = named[0]
-        statements.append(((start + clause.start(), start + clause.end(), page, text), ((issuer, name),), True))
+        statements.append(((start + clause.start(), start + clause.end(), page, clause_text), ((issuer, name),), True))
     if len({actors[0][0] for _, actors, _ in statements}) > 1:
         yield from statements
         return

@@ -31,6 +31,9 @@ PAPER_SOURCE = "CNSTOCK-paper"
 STCN_SOURCE = "STCN-paper"
 CS_SOURCE = "CS-paper"
 ZQRB_SOURCE = "ZQRB-paper"
+ECONREF_SOURCE = "ECONREF-paper"
+CNFIN_SOURCE = "CNFIN-news"
+CNFIN_ARTICLE = re.compile(r"/(gs-lb|cy-lb)/detail/(\d{8})/(\d+)_1\.html")
 NBS_SOURCE = "NBS"
 CNINFO_PAGE_SIZE = 30
 # The public site resets out-of-range pages. Detect repetition as well as reported totals.
@@ -40,6 +43,7 @@ PAPER_SECTION = re.compile(r"(?:^|[：:·])\s*(?:公司|上市公司|产经|产�
 STCN_SECTION = re.compile(r"^第[A-Z]\d{3}版(?:公司(?:[0-9]+|动态|新闻|纵横|观察)?|上市公司\S*|"
                           r"产业|产经|市场|财经新闻)(?:$|[·／/])")
 COMPANY_SECTION = re.compile(r"版[：:]\s*(?:公司|上市公司|行业|产业|产经|市场|财经要闻)")
+ECONREF_SECTION = re.compile(r"版[：:]\s*(?:公司|上市公司|资本|机构|产业|产经|行业|汽车|互联网|证券|金融|财经|封面)")
 SIGNIFICANT_ANNOUNCEMENT = re.compile(
     r"业绩(?:预告|快报)|签订.{0,14}合同|重大合同|中标|投产|停产|"
     r"重组|并购|资产收购|控制权|实际控制人.{0,12}变更|"
@@ -151,6 +155,8 @@ class Capture:
             except (OSError, ValueError):
                 return False
             if original["parse_status"] == "partial":
+                if receipt.get("source") == ECONREF_SOURCE and original.get("metadata", {}).get("edition_continuation_markers"):
+                    return not self.retry_failed
                 from .cn_text_store import readable_pdf_ranges
 
                 return not self.retry_failed and bool(readable_pdf_ranges(body, original))
@@ -181,9 +187,11 @@ class Capture:
         memory = bytearray()
         for chunk in chunks:
             memory.extend(chunk)
+            if len(memory) >= 5 and not memory.startswith(b"%PDF-"):
+                if re.search(rb"<title>\s*Page Verification\s*</title>", memory[:1024], re.I):
+                    raise ValueError("publisher_javascript_gate")
+                raise ValueError("invalid_pdf_response")
             if len(memory) >= 8 * 1024 * 1024:
-                if not memory.startswith(b"%PDF-"):
-                    raise ValueError("invalid_pdf_response")
                 with tempfile.TemporaryDirectory(prefix="kurumi-pdf-") as spill:
                     path = Path(spill) / "document.pdf"
                     with path.open("wb") as stream:
@@ -234,12 +242,16 @@ class Capture:
             try:
                 # Same transport and archive as cn_disclosures. Keep retries bounded for broad acquisition.
                 transport = _session() if source != NBS_SOURCE else requests
+                fixed_url = source in (ECONREF_SOURCE, CNFIN_SOURCE)
                 with transport.request("POST" if data is not None or json_data is not None else "GET", url,
                                        data=data, params=params, json=json_data,
                                        headers={"Referer": referer} if referer else None,
-                                       stream=extension == "pdf", timeout=(8, 22)) as response:
+                                       stream=extension == "pdf", timeout=(8, 22),
+                                       **({"allow_redirects": False} if fixed_url else {})) as response:
                     response.raise_for_status()
                     resolved_url = response.url
+                    if fixed_url and (resolved_url != url or response.is_redirect):
+                        raise ValueError("publisher_edition_redirect")
                     challenge = False
                     if extension == "pdf":
                         stored = self.pdf_response(response)
@@ -270,7 +282,8 @@ class Capture:
                             stored = self.raw(payload, "json" if extension == "json-list" else extension)
             except (requests.RequestException, ValueError) as exc:
                 reason = _failure(exc) if isinstance(exc, requests.RequestException) else (
-                    str(exc) if str(exc) in {"invalid_pdf_response", "invalid_json_response",
+                    str(exc) if str(exc) in {"invalid_pdf_response", "invalid_json_response", "publisher_javascript_gate",
+                                           "publisher_edition_redirect",
                                            "mobile_article_identity_mismatch"} else type(exc).__name__)
                 status = exc.response.status_code if isinstance(exc, requests.HTTPError) else None
                 receipt.update(query_status="permission_denied" if status in (401, 403) else "failed",
@@ -281,7 +294,9 @@ class Capture:
                         self._host_cooldown[urlsplit(url).hostname] = time.monotonic() + (
                             int(retry) if retry.isdecimal() else 30)
                     break
-                if status and status < 500:
+                if (status and status < 500) or reason in {
+                    "publisher_javascript_gate", "invalid_pdf_response", "publisher_edition_redirect",
+                }:
                     break
                 if attempt == 0:
                     time.sleep(1)
@@ -606,8 +621,10 @@ def other_paper_scope(capture, day, sections, source):
         board_pattern = re.compile(r"nbs\.D110000zgzqb_([A-Z]\d+)\.htm$")
         title_pattern = re.compile(r"nw\.D110000zgzqb_\d{8}_\d+-([A-Z]\d+)\.htm$")
     else:
-        base = f"http://epaper.zqrb.cn/html/{day:%Y-%m}/{day:%d}/"
-        entry, publisher = "node_2.htm", "证券日报"
+        archive, publisher = (("http://dz.jjckb.cn/www/pages/webpage2009/html/", "经济参考报")
+                              if source == ECONREF_SOURCE else ("http://epaper.zqrb.cn/html/", "证券日报"))
+        base = f"{archive}{day:%Y-%m}/{day:%d}/"
+        entry = "node_2.htm"
         board_pattern, title_pattern = PAPER_BOARD, PAPER_ARTICLE
     key = f"sections-{day}-{sha(sections.pattern.encode())[:8]}"
     path = capture.scope(source, key)
@@ -627,7 +644,7 @@ def other_paper_scope(capture, day, sections, source):
     reason = front.get("failure_reason")
     if front["query_status"] == "ok":
         root = soup(capture, front)
-        navigation = root.select("a[href]") if source == CS_SOURCE else root.select("#pgn a[href]")
+        navigation = root.select("#pgn a[href]" if source == ZQRB_SOURCE else "a[href]")
         boards = {a["href"]: a.get_text(" ", strip=True) for a in navigation
                   if board_pattern.search(urlsplit(a["href"]).path) and a.get_text(strip=True).startswith("第")}
         complete = bool(boards)
@@ -644,7 +661,8 @@ def other_paper_scope(capture, day, sections, source):
             else:
                 board = capture.fetch(source, urljoin(base, label_url))
                 receipts.append(board)
-                anchors = soup(capture, board).select("#pgt a[href]") if board["query_status"] == "ok" else ()
+                selector = "a[href]" if source == ECONREF_SOURCE else "#pgt a[href]"
+                anchors = soup(capture, board).select(selector) if board["query_status"] == "ok" else ()
             kept = False
             for article in anchors:
                 href = urlsplit(article["href"]).path
@@ -769,7 +787,7 @@ def security_symbols(path):
 
 def acquisition_main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", choices=(CNINFO, PAPER_SOURCE, STCN_SOURCE, CS_SOURCE, ZQRB_SOURCE, NBS_SOURCE))
+    parser.add_argument("source", choices=(CNINFO, PAPER_SOURCE, STCN_SOURCE, CS_SOURCE, ZQRB_SOURCE, ECONREF_SOURCE, NBS_SOURCE))
     parser.add_argument("--capture", type=Path, required=True)
     parser.add_argument("--prior-capture", type=Path)
     parser.add_argument("--start", required=True, type=date.fromisoformat)
@@ -802,13 +820,14 @@ def acquisition_main():
     title_filter = re.compile(args.body_title) if args.body_title else None
     if args.source == NBS_SOURCE:
         scopes = nbs_scopes(capture, args.start, args.end, args.workers)
-    elif args.source in (PAPER_SOURCE, STCN_SOURCE, CS_SOURCE, ZQRB_SOURCE):
+    elif args.source in (PAPER_SOURCE, STCN_SOURCE, CS_SOURCE, ZQRB_SOURCE, ECONREF_SOURCE):
         editions = list(days(args.start, args.end))
         if args.dates:
             editions = [day for day in sorted({date.fromisoformat(line) for line in
                         args.dates.read_text(encoding="utf-8-sig").splitlines() if line.strip()})
                         if args.start <= day <= args.end]
-        default = {PAPER_SOURCE: PAPER_SECTION, STCN_SOURCE: STCN_SECTION}.get(args.source, COMPANY_SECTION)
+        default = {PAPER_SOURCE: PAPER_SECTION, STCN_SOURCE: STCN_SECTION,
+                   ECONREF_SOURCE: ECONREF_SECTION}.get(args.source, COMPANY_SECTION)
         sections = re.compile(args.sections) if args.sections else default
         if args.interleave_years:
             editions.sort(key=lambda d: (d.month, d.day, d.year))

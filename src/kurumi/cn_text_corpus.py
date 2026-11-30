@@ -11,13 +11,17 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from importlib.metadata import version as installed_version
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pyarrow.parquet as pq
 
 from .cn_pit import LOCAL, _between_time
 from .cn_text_sources import (
     ARCHIVE,
+    CNFIN_ARTICLE,
+    CNFIN_SOURCE,
     CNINFO,
+    ECONREF_SOURCE,
     NBS_SOURCE,
     PDF_PATH,
     atomic,
@@ -33,6 +37,7 @@ from .cn_text_store import text_quality
 
 CLEANING_VERSION = "cn-original-spans.v1"
 HTML_PARSER_VERSION = "cn-archived-article-html.v4"
+ECONREF_CONTINUATION = re.compile(r"[（(]\s*(?:下转|上接|上转|续见)\s*[^）)]{0,14}版\s*[）)]")
 PDF_CACHE_TAG = "pdf-cn-original-spans.v1"  # PyMuPDF 1.26.7
 ASSOCIATION_VERSION = "cn-historical-identity.v1"
 DEDUP_VERSION = "same-facts-shingles.v2"
@@ -44,6 +49,12 @@ EXPLICIT_CODE = re.compile(
     r"(?:证券代码|股票代码)\s*[：:]?\s*(\d{6})(?!\d)"
     r"|[（(]\s*(?:[A-Z]{2}\s*)?(\d{6})(?:\.(?:SH|SZ|BJ))?\s*[）)]"
     r"|(?<!\d)(\d{6})\.(?:SH|SZ|BJ)\b"
+)
+ROBOT_ISSUER_CODE = re.compile(r"\s*[（(]\s*(?:SZ\s*)?300024(?:\.SZ)?\s*[）)]", re.I)
+ROBOT_ISSUER_ACTION = re.compile(
+    r"\s*(?:公告称|(?:近日|日前|于?\d{1,2}月\d{1,2}日(?:晚间)?)?"
+    r"(?:(?:发布|披露)(?:了)?[^，,。；]{0,12}(?:公告|报告)|在(?:互动易|互动平台)(?:表示|回复))|"
+    r"(?:全资|控股)子公司新松)"
 )
 CJK = re.compile(r"[\u3400-\u9fff]")
 SPACE = re.compile(r"\s+")
@@ -93,6 +104,17 @@ def publication(raw):
 def code_parts(ts_code):
     symbol, _, venue = ts_code.partition(".")
     return symbol, {"SH": "SSE", "SZ": "SZSE", "BJ": "BSE"}.get(venue)
+
+
+def unambiguous_name(text, name, start, end):
+    if name != "机器人":
+        return True
+    if text[max(0, start - 2):start] == "新松" or ROBOT_ISSUER_CODE.match(text, end):
+        return True
+    lead = text[max(0, start - 6):start].rstrip("“\"")
+    if lead.endswith(("证券简称:", "证券简称：", "股票简称:", "股票简称：")):
+        return True
+    return (start == 0 or text[start - 1] in " \n\t，,。；;“\"、") and bool(ROBOT_ISSUER_ACTION.match(text, end))
 
 
 class IdentityHistory:
@@ -190,9 +212,13 @@ class IdentityHistory:
         active = [(lo, name) for lo, hi, name in self.instrument_names[instrument] if lo <= day <= hi]
         return max(active)[1] if active else None
 
+    def name_matches(self, text):
+        return (m for m in self.aliases.finditer(text.upper())
+                if unambiguous_name(text, m[0], m.start(), m.end()))
+
     def mentions(self, text, day):
         matches = [(m.start(), m.end(), self.from_name(m.group(), day), m.group())
-                   for m in self.aliases.finditer(text.upper())]
+                   for m in self.name_matches(text)]
         for code in EXPLICIT_CODE.finditer(text):
             instrument = self.from_code(next(value for value in code.groups() if value), None, day)
             if instrument:
@@ -219,12 +245,12 @@ class IdentityHistory:
         explicit = {self.from_code(next(value for value in code.groups() if value), None, day)
                     for code in EXPLICIT_CODE.finditer(title + "\n" + lede)}
         matched = {i: "explicit_security_code" for i in explicit if i}
-        names = [m.group() for m in self.aliases.finditer(title)]
+        names = [m.group() for m in self.name_matches(title)]
         leading = re.match(r"([^:]{2,14})[:]", title)
-        if leading and leading[1] not in names:
+        if leading and leading[1] not in names and unambiguous_name(title, leading[1], *leading.span(1)):
             names.append(leading[1])
         if not names and ("公司" in (row.get("section") or "") or row.get("section") == "local_company_news"):
-            names = [m.group() for m in self.aliases.finditer(lede[:310])]
+            names = [m.group() for m in self.name_matches(lede[:310])]
         for name in names:
             instrument = self.from_name(name, day)
             if instrument:
@@ -283,6 +309,10 @@ def article_title(value):
     return value and len(CJK.findall(value)) >= 3 and not CHROME.search(value)
 
 
+def article_title_key(value):
+    return SPACE.sub("", unicodedata.normalize("NFKC", value))
+
+
 def html_body(capture, row, receipt, *, payload=None):
     if payload is None:
         root = soup(capture, receipt)
@@ -290,7 +320,55 @@ def html_body(capture, row, receipt, *, payload=None):
         from bs4 import BeautifulSoup
 
         root = BeautifulSoup(payload, "html.parser")
-    if row["provider"] == NBS_SOURCE:
+    if row["provider"] == ECONREF_SOURCE:
+        stamp = root.select_one("td.black12")
+        headings = root.select("td.black18 > b, td.hei16b")
+        headers = [title.get_text(" ", strip=True) for title in headings]
+        if (not stamp or not stamp.get_text(" ", strip=True).startswith(row["published_raw"])
+                or article_title_key(row["title"]) not in {article_title_key(t) for t in headers if article_title(t)}):
+            return ""
+        bodies = root.select("td.hei14 td.black14")
+        container = max(bodies, key=lambda node: len(node.get_text(strip=True)), default=None)
+        if container:
+            container = container.select_one("founder-content") or container
+    elif row["provider"] == CNFIN_SOURCE:
+        address = urlsplit(row["source_url"])
+        match = CNFIN_ARTICLE.fullmatch(address.path)
+        stamp = root.select_one("meta[name=publishdate]")
+        article = root.select_one(".xhcj_content")
+        title = article.select_one("h1") if article else None
+        if not (address.hostname == "www.cnfin.com" and match and stamp and title):
+            return ""
+        day = row["published_raw"]
+        visible = article.select_one(".xhcj_detail_time")
+        visible_day = day[:4] + "年" + day[5:7] + "月" + day[8:] + "日"
+        canonical = root.select_one("meta[property='og:url']")
+        canonical_url = urlsplit(canonical.get("content", "")) if canonical else address
+        if (match[2] != day.replace("-", "") or stamp.get("content") != day or not visible
+                or visible_day not in visible.get_text(" ", strip=True)
+                or (canonical_url.hostname, canonical_url.path) != (address.hostname, address.path)
+                or not article_title(headline := title.get_text(" ", strip=True))):
+            return ""
+        row["title"] = headline
+        row["time_evidence"] = "dated CNFIN sitemap and visible publisher date"
+        exact = root.select_one("meta[property='og:release_date']")
+        modified_at = row.get("provider_time")
+        modified_day, modified_stamp, _, _ = publication(modified_at)
+        if modified_at and (not modified_day or modified_day.isoformat() != day):
+            return ""
+        if exact:
+            raw_time = exact.get("content", "").strip()
+            release_stamp = publication(raw_time)[1]
+            if not re.fullmatch(rf"{day}[ T]\d{{2}}:\d{{2}}:\d{{2}}", raw_time) or not release_stamp:
+                return ""
+            if not modified_at or modified_stamp == release_stamp:
+                row["published_raw"] = raw_time
+                row["time_evidence"] = "dated CNFIN sitemap and matching publisher release timestamp"
+        container = article.select_one(".xhcj_detail_main")
+        if container:
+            for element in container.select(".xhcj_statement, .app-statement, .ui-share-wrap"):
+                element.decompose()
+    elif row["provider"] == NBS_SOURCE:
         container = root.select_one(".detail-text-content .txt-content, .detail-text-content, .TRS_Editor")
         pub = root.select_one("meta[name=PubDate]")
         header = root.select_one(".detail-content .detail-title, .detail-content h1, h1")
@@ -619,6 +697,11 @@ def parsed_html(row, capture, receipt, *, payload=None):
         body = ""
         status = "html_parse_failed"
     metadata = {k: row[k] for k in ("title", "published_raw", "time_evidence") if row.get(k) != original.get(k)}
+    if row["provider"] == ECONREF_SOURCE and status == "ok":
+        marks = ECONREF_CONTINUATION.findall(row["title"] + "\n" + body)
+        if marks:
+            status = "partial"
+            metadata["edition_continuation_markers"] = list(dict.fromkeys(marks))
     stored = capture.texts.register_html(receipt["raw_hash"], body, status, HTML_PARSER_VERSION, metadata,
                                          raw_file_state="source_archive" if payload is None else "not_retained",
                                          raw_media=receipt.get("raw_media", "html"))

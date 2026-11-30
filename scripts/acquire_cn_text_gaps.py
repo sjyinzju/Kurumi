@@ -167,7 +167,7 @@ def acquire(capture, rows, cache, workers, previous_hashes, *, checkpoint=None):
                     transport_failure = status in {
                         "HTTP_401", "HTTP_403", "HTTP_429", "HTTP_502", "HTTP_503", "HTTP_504",
                         "ConnectTimeout", "ConnectionError", "ReadTimeout", "ProxyError", "SSLError",
-                        "ChunkedEncodingError",
+                        "ChunkedEncodingError", "publisher_javascript_gate",
                     }
                     failed[source] = failed[source] + 1 if transport_failure else 0
                     if failed[source] >= workers * 3:
