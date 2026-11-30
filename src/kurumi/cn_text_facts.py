@@ -112,6 +112,17 @@ PROFIT_COMPOSITION = re.compile(r"(?:营业收入|净利润|盈利|现金流|毛
 FORECAST_REVISION = re.compile(r"(?:预计业绩|业绩预告|业绩快报)[^。！？；]{0,18}"
                                r"(?:进行了修正|予以修正|作出修正|已修正)|"
                                r"向[上下]修正(?:业绩|盈利)(?:预测|预告|预期)|" + FORECAST_RANGE)
+FORECAST_REVISION_TITLE = re.compile(r"(?:业绩|盈利)(?:预告|预测)(?:的)?(?:修正|修订)")
+FORECAST_REVISION_SECTION = re.compile(r"修正后(?:的)?(?:预计业绩|业绩(?:预告|预计))")
+FORECAST_YEAR = r"(?:[（(]20\d{2}[ \t]*年[）)])?"
+FORECAST_TABLE_HEADER = re.compile(
+    r"^[ \t]*项[ \t]*目[ \t|]+本报告期" + FORECAST_YEAR + r"[ \t|]+上年同期" + FORECAST_YEAR + r"[ \t]*$|"
+    r"^[ \t]*本报告期[ \t]*\n(?:[ \t]*\n)*[ \t]*项[ \t]*目[ \t|]+上年同期[ \t]*\n"
+    r"(?:[ \t]*\n)*[ \t]*修正前[ \t|]+修正后[ \t]*$", re.M
+)
+FORECAST_NEXT_SECTION = re.compile(r"^[ \t]*(?:[一二三四五六七八九十]+、|[1-9]\d?[、.．])[ \t]*[^\d\s]", re.M)
+FORECAST_TABLE_NUMBER = re.compile(r"[-+−]?\d[\d,.]*[ \t]*(?:[%％]|[亿万]?元)")
+MONEY_CONTINUATION = re.compile(r"^(?:亿|万)?元\s*(?:至|到|[–—-])")
 INCENTIVE_TARGET = re.compile(r"(?:激励计划|限制性股票)[^。！？；]{0,55}(?:考核年度|考核目标|业绩考核|归属条件)")
 UNREALIZED_SALES = re.compile(r"(?:尚未|暂未|未能)(?:实现|形成)(?:大规模|规模化|规模性)?(?:销售|量产|交付|收入)")
 PLACEMENT_AMOUNT = re.compile(r"(?:认购|获配)[^。！？；]{0,15}\d[\d,.]*\s*(?:亿|万)"
@@ -127,10 +138,18 @@ COMPENSATION = re.compile(
     r"[^，,。！？；]{0,32}(?:损失|费用|人民币|\d)"
 )
 CONTINUED_PERIOD = re.compile(r"^(?:第?[一二三四1-4]季度|\d{1,2}月\d{1,2}日|度)")
+MONTH_AT_LINE_END = re.compile(r"20\d{2}[ \t]*年[ \t]*\d{1,2}$")
+DAY_AT_LINE_START = re.compile(r"^月[ \t]*\d{1,2}[ \t]*日")
 WRAPPED_FINANCIAL_WORDS = frozenset({"余额", "金额", "数量", "占比", "净利", "股份", "合计"})
 UNSAFE_COLUMNS = re.compile(r"[\u3400-\u9fff] {3,}[\u3400-\u9fff]|\d {3,}[-+−]?\d")
 CLAUSE_END = re.compile(r"[。！？][”’」』）)]*$")
-PDF_PROSE = re.compile(r"[\u3400-\u9fff][^\t\f]*[\u3400-\u9fff，、）]$")
+PDF_PROSE = re.compile(r"(?:[“‘]?[\u3400-\u9fff]|20\d{2}[ \t]*年)[^\t\f]*[\u3400-\u9fff，、）]$")
+QUOTED_REPLY = re.compile(r"(?:主要内容为|(?:内容|回复|说明)如下)[：:]$")
+TRANSACTION_PROGRESS = re.compile(
+    r"(?:划转|转让|收购|重组|本次交易)[^。！？；，]{0,26}(?:尚未|仍未|未能)(?:完成|办理)(?:过户|登记|交割)|"
+    r"(?:划转|转让|收购|重组|本次交易)(?:事项|事宜)?(?:正在|仍在|持续)推进|"
+    r"(?:划转|转让|收购|重组|本次交易)[^。！？；]{0,44}(?:过户|登记|交割)[^。！？；]{0,14}仍存在不确定性"
+)
 METRIC_NAME = (r"(?:营业(?:总)?收入|归属于.{0,24}(?:净利润|权益)|扣除.{0,24}净利润|"
                r"经营活动.{0,12}现金流|(?:总)?资产(?:总计|总额)?|负债(?:合计|总计|总额)?|"
                r"(?:加权平均)?净资产(?:收益率)?|[基本稀释]{2}每股收益|(?:销售)?毛利率[%％]?|"
@@ -182,9 +201,13 @@ def normal_literal(text):
 
 
 def substantive(text):
-    if len(text) < 12 or CHROME.search(text) or VOTE_TURNOUT.fullmatch(text):
+    if len(text) < 12 or VOTE_TURNOUT.fullmatch(text):
         return False
-    if (DISCLOSED_OUTCOME.search(text) or REGULATORY_FACT.search(text) or CONTRACT_RISK.search(text) or COMPENSATION.search(text)
+    progress = TRANSACTION_PROGRESS.search(text)
+    boilerplate = CHROME.search(text)
+    if boilerplate and not (progress and boilerplate[0].startswith("敬请")):
+        return False
+    if (progress or DISCLOSED_OUTCOME.search(text) or REGULATORY_FACT.search(text) or CONTRACT_RISK.search(text) or COMPENSATION.search(text)
             or EQUITY_POSITION.search(text) or UNREALIZED_SALES.search(text)
             or FORECAST_REVISION.search(text) or OPERATING_VOLUME.search(text)
             or (PLACEMENT_AMOUNT.search(text) and re.search(r"发行|债券|定增|配售", text))):
@@ -288,14 +311,20 @@ def prose_blocks(body, reconnect, pdf_prose, reviewed_scan=False):
                 tail = body[max(leading, trailing - 24):trailing]
                 last_line = body[leading:trailing].rsplit("\n", 1)[-1].lstrip()
                 next_line = body[start:end].split("\n", 1)[0]
-                wrapped_line = (pdf_prose and body[trailing:start] in ("\n", "\n\n")
-                                and len(last_line) >= 28 and len(next_line) >= 20
-                                and PDF_PROSE.fullmatch(last_line) and not UNSAFE_COLUMNS.search(last_line)
-                                and not UNSAFE_COLUMNS.search(next_line)
-                                and re.match(r"[\u3400-\u9fff]|（以下简称", next_line))
+                contiguous_prose = (pdf_prose and body[trailing:start] in ("\n", "\n\n")
+                                    and not UNSAFE_COLUMNS.search(last_line) and not UNSAFE_COLUMNS.search(next_line))
+                short_ending = len(next_line) >= 3 and (CLAUSE_END.search(next_line) or QUOTED_REPLY.search(next_line))
+                wrapped_line = contiguous_prose and (
+                    MONTH_AT_LINE_END.search(last_line) and DAY_AT_LINE_START.match(next_line)
+                    or len(last_line) >= 28 and (len(next_line) >= 20 or short_ending)
+                    and PDF_PROSE.fullmatch(last_line) and re.match(r"[\u3400-\u9fff]|（以下简称", next_line)
+                )
+                quoted_progress = (pdf_prose and next_line.startswith(("“", "‘"))
+                                   and QUOTED_REPLY.search(last_line)
+                                   and TRANSACTION_PROGRESS.search(prose_text(body[leading:trailing])))
                 if (re.search(r"20\d{2}\s*年$", tail) and CONTINUED_PERIOD.match(body[start:start + 18])
                         or tail[-1] + body[start] in WRAPPED_FINANCIAL_WORDS
-                        and QUANTITY.search(body[leading:trailing]) or wrapped_line):
+                        and QUANTITY.search(body[leading:trailing]) or wrapped_line or quoted_progress):
                     previous = (leading, end, page)
                     continue
             yield previous
@@ -395,6 +424,26 @@ def periodic_table(body):
             header = None
     if end:
         yield start, end, start_page, table_text(body[start:end])
+
+
+def forecast_revision_table(body):
+    """Keep the printed revised forecast together with its comparison columns."""
+    for header in FORECAST_TABLE_HEADER.finditer(body):
+        page_start = body.rfind("\f", 0, header.start()) + 1
+        prefix = body[max(page_start, header.start() - 480):header.start()]
+        if "修正后" not in header[0] and not FORECAST_REVISION_SECTION.search(prefix):
+            continue
+        page_end = body.find("\f", header.end())
+        boundary = min(len(body) if page_end < 0 else page_end, header.end() + 800)
+        following = FORECAST_NEXT_SECTION.search(body, header.end(), boundary)
+        if following:
+            boundary = following.start()
+        literal = body[header.start():boundary].rstrip()
+        rows = body[header.end():header.start() + len(literal)]
+        if (not re.search(r"净利|每股收益|归属于上市公", rows) or
+                len(FORECAST_TABLE_NUMBER.findall(rows)) < 2):
+            continue
+        yield header.start(), header.start() + len(literal), body.count("\f", 0, header.start()) + 1, table_text(literal)
 
 
 def shared_outcomes(text, matches):
@@ -596,6 +645,8 @@ def _company_facts(row, body, identity, day, relations):
     if row["kind"] == "announcement" and len(issuer_link) != 1:
         return {}
     title = row.get("title", "")
+    revision = list(forecast_revision_table(body)) if (row["kind"] == "announcement"
+                                                     and FORECAST_REVISION_TITLE.search(title)) else []
     primary = ()
     if row["kind"] == "news":
         identity = article_identity(identity, day, body)
@@ -614,6 +665,9 @@ def _company_facts(row, body, identity, day, relations):
     for span in fragments(body, complete_prose=row["kind"] == "announcement",
                           pdf_prose=row.get("parser") == "pdf-all-pages-text.v2",
                           reviewed_scan=row.get("parser") == "pdf-visual-transcript.v1"):
+        if revision and (MONEY_CONTINUATION.match(span[-1]) or
+                         any(start <= span[0] and span[1] <= end for start, end, *_ in revision)):
+            continue
         if row["document_class"] == "periodic" and policy_template(span[-1]):
             continue
         if row["kind"] == "announcement":
@@ -640,11 +694,11 @@ def _company_facts(row, body, identity, day, relations):
                 observed_names.setdefault(instrument, identity.name_at(instrument, day) or name or row.get("symbol") or "")
                 result[instrument].append(unit)
     if row["kind"] == "announcement" and row["document_class"] == "periodic":
+        revision.extend(periodic_table(body))
+    if revision:
         instrument = issuer_link[0][1]
-        tables = list(periodic_table(body))
-        if tables:
-            observed_names.setdefault(instrument, identity.name_at(instrument, day) or row.get("publisher") or "")
-            result[instrument][:0] = tables
+        observed_names.setdefault(instrument, identity.name_at(instrument, day) or row.get("publisher") or "")
+        result[instrument][:0] = revision
     return {(instrument, observed_names[instrument]): spans for instrument, spans in result.items()}
 
 

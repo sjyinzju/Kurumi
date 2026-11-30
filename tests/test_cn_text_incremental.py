@@ -8,7 +8,8 @@ import pytest
 from kurumi import cn_text_sources
 from kurumi.cn_pit import LOCAL
 from kurumi.cn_text_corpus import document_class, html_body, reporting_period, unambiguous_name
-from kurumi.cn_text_facts import fragments, news_actors, periodic_table, substantive
+from kurumi.cn_text_facts import (company_facts, forecast_revision_table, fragments, news_actors,
+                                  periodic_table, substantive, table_text)
 from kurumi.cn_text_index import Selector, index_samples
 from kurumi.cn_text_sources import STCN_MOBILE, stcn_mobile_scope
 
@@ -309,3 +310,36 @@ def test_index_resume_uses_only_hashed_month_receipts(tmp_path):
     (original / "sample_text_index/month=2020-01/part.parquet").write_bytes(b"changed")
     with pytest.raises(ValueError, match="does not match its receipt"):
         index(tmp_path / ".build-invalid", original)
+
+
+def test_forecast_revision_keeps_the_current_and_prior_columns_at_verified_offsets():
+    body = ("2、前次业绩预告情况\n元至6,780.00万元。\n\n"
+            "3、修正后的预计业绩：\n\n"
+            "  项 目          本报告期          上年同期\n"
+            "归属于上市公 比上年同期下降：55% 至12%\n"
+            "司股东的净利                          盈利：2,100.00 万元\n"
+            "   润         盈利：945.00 万元至1848.00 万元\n\n"
+            "二、预审计情况\n未经预审计。")
+    row = dict(kind="announcement", document_class="event", title="2015年度业绩预告修正公告",
+               publisher="甲科技", symbol="000001", parser="pdf-all-pages-text.v2")
+    identity = SimpleNamespace(name_at=lambda *_: "甲科技")
+    links = [("instrument", "CN-000001.SZ", "direct", "source_historical_code")]
+    facts = company_facts(row, body, identity, date(2016, 1, 26), links)["CN-000001.SZ", "甲科技"]
+    table, = (span for span in facts if "本报告期" in span[-1] and "上年同期" in span[-1])
+    start, end, page, rendered = table
+    assert page == 1 and table_text(body[start:end]) == rendered
+    assert all(term in rendered for term in ("本报告期", "上年同期", "55%", "12%", "945.00", "1848.00", "2,100.00"))
+    assert "6,780.00" not in rendered and "预审计" not in rendered
+    assert not any(span[-1].startswith("元至6,780.00") for span in facts)
+    assert not list(forecast_revision_table(body.replace("修正后的预计业绩", "前次预计业绩")))
+    assert company_facts(row, body, identity, date(2016, 1, 26), []) == {}
+
+
+def test_transaction_progress_keeps_the_dated_uncompleted_transfer_and_reply():
+    source = ("截至目前本次无偿划转股份尚未完成过户，公司于2023年1\n\n"
+              "月6日收到交易对方关于办理进展情况的说明，主要内容为：\n\n"
+              "“截至目前股份无偿划转事项正在推进。”")
+    facts = [span[-1] for span in fragments(source, complete_prose=True, pdf_prose=True)]
+    assert any("尚未完成过户" in item and "1月6日" in item.replace(" ", "") for item in facts)
+    assert any("事项正在推进" in item for item in facts)
+    assert not substantive("在未完成相关股份过户期间，应当每隔30日公告相关股份过户办理进展情况。")
