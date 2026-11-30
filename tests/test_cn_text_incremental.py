@@ -1,5 +1,6 @@
 import json
 from datetime import date, datetime, time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -10,6 +11,24 @@ from kurumi.cn_text_corpus import document_class, html_body, reporting_period, u
 from kurumi.cn_text_facts import fragments, news_actors, periodic_table, substantive
 from kurumi.cn_text_index import Selector, index_samples
 from kurumi.cn_text_sources import STCN_MOBILE, stcn_mobile_scope
+
+
+def test_cumulative_reporting_period_uses_the_explicit_current_column(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from measure_cn_text_update import classify
+
+    title = "2024年第三季度报告"
+    table = ("单位：元 币种：人民币\n"
+             "年初至报告期末 | 上年初至上年报告期末 | 同比增减\n"
+             "营业收入 | 12,345,678.90 | 10,000,000.00 | 23.46%")
+    assert classify(table, title, "periodic") == (False, [])
+    _, facts = classify(table, title, "periodic", recognize_cumulative_header=True)
+    assert len(facts) == 1
+    assert {key: facts[0][key] for key in ("field", "amount", "period", "comparable_window")} == {
+        "field": "revenue_ttm", "amount": 12_345_678.90, "period": date(2024, 9, 30), "comparable_window": False,
+    }
+    for unrelated in (table.replace("\n年初", "\n上年初"), table.replace("单位：元 币种：人民币", "单位：元 币种：港币")):
+        assert classify(unrelated, title, "periodic", recognize_cumulative_header=True) == (False, [])
 
 
 def test_receipt_reader_retries_a_transient_windows_sharing_violation(monkeypatch):

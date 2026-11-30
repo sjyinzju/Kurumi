@@ -36,6 +36,7 @@ METRICS = (
 )
 SCALES = {"元": 1, "千元": 1_000, "万元": 10_000, "亿元": 100_000_000}
 REPORT_PERIOD = re.compile(r"(20\d{2})\s*年\s*(年度|半年度|第一季度|第三季度|一季|三季|中期)")
+CUMULATIVE_PERIOD_HEADER = re.compile(r"^年初至报告期末[ \t]*(?:\||$)", re.M)
 UNIT = re.compile(r"(?:单位\s*[:：]\s*(?:人民币)?|[（(](?:人民币)?)([千万元亿]*元)")
 PERIOD = {"年度": (12, 31), "第一季度": (3, 31), "一季": (3, 31), "第三季度": (9, 30),
           "三季": (9, 30), "半年度": (6, 30), "中期": (6, 30)}
@@ -43,13 +44,14 @@ MEASUREMENT = pa.struct([("field", pa.string()), ("period", pa.date32()), ("amou
                          ("precision", pa.float64()), ("comparable_window", pa.bool_())])
 
 
-def classify(part, title, document_class):
+def classify(part, title, document_class, *, recognize_cumulative_header=False):
     """Conservative evidence rubric. Unknown units or reporting periods remain unclassified."""
     concrete = bool(BUSINESS.search(part) and not TEMPLATE.search(part))
     match = REPORT_PERIOD.search(title) if document_class == "periodic" else None
     date_header = ANNUAL_COLUMNS.search(part)
     if (not match or not (re.search(r"本报告期|本期金额|本期末|本季度|本年末", part)
-            or date_header and match[1] in date_header[0]) or re.search(r"美元|港币", part)):
+            or date_header and match[1] in date_header[0]
+            or recognize_cumulative_header and CUMULATIVE_PERIOD_HEADER.search(part)) or re.search(r"美元|港币", part)):
         return concrete, []
     year, term = match.groups()
     period = date(int(year), *PERIOD[term])
@@ -68,7 +70,7 @@ def classify(part, title, document_class):
     return concrete, measures
 
 
-def document_facts(con, name, directory, previous, network):
+def document_facts(con, name, directory, previous, network, *, recognize_cumulative_header=False):
     stored = "body_store" in read_json(directory / "manifest.json")
     columns = "input_parts" if stored else "NULL"
     src = directory / "documents/**/*.parquet"
@@ -95,7 +97,7 @@ def document_facts(con, name, directory, previous, network):
             for pos, (key, part) in enumerate(zip(keys, parts, strict=True)):
                 if family == "periodic" and policy_template(part):
                     continue
-                novel, measures = classify(part, title, family)
+                novel, measures = classify(part, title, family, recognize_cumulative_header=recognize_cumulative_header)
                 records.append(dict(ref=ref, pos=pos, fact=key, issuer=issuer, source=source, mode=mode, family=family,
                                     event=event, instance=instance, body=body, raw=raw, origin=origin, concrete=novel,
                                     measures=measures))
@@ -113,7 +115,7 @@ def measure_selected(con, directory, year, name, modern, precision, *, trace=Fal
     for mode in ("news", "announcement"):
         pick = f"list_extract(i.{mode}_parts,r.ordinality)" if modern else "[]::SMALLINT[]"
         projections.append(f"""
-            SELECT e.sample_id,e.amounts,e.fiscal_period_end,e.reporting_currency,e.fundamental_snapshot_id,
+            SELECT e.sample_id,e.amounts,e.fiscal_period_end,e.reporting_currency,
                    e.asof_utc,e.fund_available_at,f.*
             FROM cohort e JOIN indexed i USING(sample_id), unnest(i.{mode}_refs) WITH ORDINALITY r(ref,ordinality)
             JOIN {name} f ON r.ref=f.ref
@@ -122,14 +124,14 @@ def measure_selected(con, directory, year, name, modern, precision, *, trace=Fal
     rendered = "(mode<>'news' OR NOT bool_or(mode='announcement') OVER (PARTITION BY sample_id,fact))" if modern else "true"
     con.execute(f"""
         CREATE OR REPLACE TEMP TABLE selected AS
-        SELECT x.* EXCLUDE(amounts,measures), concrete OR EXISTS (
-            SELECT 1 FROM unnest(measures) AS t(m)
-            WHERE NOT m.comparable_window OR fiscal_period_end IS DISTINCT FROM m.period OR
-                  reporting_currency IS DISTINCT FROM 'CNY' OR fund_available_at>asof_utc OR
-                  NOT coalesce(isfinite(map_extract_value(amounts,m.field)), false) OR
-                  abs(map_extract_value(amounts,m.field)-m.amount)>
-                       greatest(m.precision,abs(map_extract_value(amounts,m.field))*{precision})
-        ) AS novel, len(measures)>0 OR concrete AS classified, {rendered} AS rendered
+        SELECT sample_id,asof_utc,fact,issuer,source,mode,event,instance,body,raw,origin,
+        concrete OR coalesce(list_contains(list_transform(measures, lambda m:
+            NOT m.comparable_window OR fiscal_period_end IS DISTINCT FROM m.period OR
+            reporting_currency IS DISTINCT FROM 'CNY' OR fund_available_at>asof_utc OR
+            NOT coalesce(isfinite(map_extract_value(amounts,m.field)), false) OR
+            abs(map_extract_value(amounts,m.field)-m.amount)>
+                greatest(m.precision,abs(map_extract_value(amounts,m.field))*{precision})
+        ), true), false) AS novel, len(measures)>0 OR concrete AS classified, {rendered} AS rendered
         FROM ({' UNION ALL '.join(projections)}) x
     """)
     source_stats = con.execute("""
@@ -172,7 +174,7 @@ def novel_in_input(part, document, fundamentals):
     return concrete
 
 
-def measure(anchor, before, after, v3, network, cache, m2=None, progress=None):
+def measure(anchor, before, after, v3, network, cache, m2=None, progress=None, *, recognize_cumulative_header=False):
     numeric, _, _ = checked_anchor(anchor)
     base_m = read_json(before / "manifest.json")
     final_m = read_json(after / "manifest.json") if after else None
@@ -204,6 +206,7 @@ def measure(anchor, before, after, v3, network, cache, m2=None, progress=None):
             "network": sha("\n".join(sorted(network_hashes)).encode()),
             "measure": file_hash(Path(__file__)),
             "fact_rules": file_hash(Path(getfile(policy_template))),
+            "recognize_cumulative_header": recognize_cumulative_header,
         }
     counts = defaultdict(Counter)
     gains = Counter()
@@ -225,8 +228,10 @@ def measure(anchor, before, after, v3, network, cache, m2=None, progress=None):
 
     cfg = {"threads": 3, "memory_limit": "2200MB", "temp_directory": str(cache)}
     with duckdb.connect(config=cfg) as con:
-        old, previous = document_facts(con, "prior", before, (), ())
-        new = document_facts(con, "updated", after, previous, network_hashes)[0] if after else None
+        old, previous = document_facts(con, "prior", before, (), (),
+                                       recognize_cumulative_header=recognize_cumulative_header)
+        new = document_facts(con, "updated", after, previous, network_hashes,
+                             recognize_cumulative_header=recognize_cumulative_header)[0] if after else None
         if after:
             view(con, "current_source_states", after / "documents/**/*.parquet",
                  "raw_hash,available_at,published_local_day,document_class,parse_status,evidence_issuer_id,"
@@ -377,6 +382,7 @@ def measure(anchor, before, after, v3, network, cache, m2=None, progress=None):
                 if value:
                     collection.add(value)
     return dict(before=base_m["text_version"], after=final_m["text_version"] if final_m else None,
+                recognize_cumulative_header=recognize_cumulative_header,
                 anchor_sample_sha256=base_m["sample_manifest_sha256"],
                 v3_pool_sha256=pool_hash,
                 m2_sample_lists_sha256=m2_inputs,
@@ -400,9 +406,12 @@ def main():
         parser.add_argument("--" + name, required=True, type=Path)
     for name in ("after", "v3", "m2", "acquired", "progress"):
         parser.add_argument("--" + name, type=Path)
+    parser.add_argument("--recognize-cumulative-header", action="store_true",
+                        help="Recognize explicitly printed year-to-date reporting-period columns")
     args = parser.parse_args()
     acquired = read_json(args.acquired)["new_raw_hashes"] if args.acquired else []
-    results = measure(args.numeric, args.before, args.after, args.v3, acquired, args.cache, args.m2, args.progress)
+    results = measure(args.numeric, args.before, args.after, args.v3, acquired, args.cache, args.m2, args.progress,
+                      recognize_cumulative_header=args.recognize_cumulative_header)
     write_json(args.output, results)
 
 
