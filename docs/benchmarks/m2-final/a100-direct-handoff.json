@@ -1,0 +1,15 @@
+{
+  "run_id": "m2-a1004-20261128T073527Z",
+  "best_checkpoint": "update-004800",
+  "data_archive_sha256": "35ca1851d9483b3733ffa5393019ffa0354473c6d3430a49caba63611de26570",
+  "validation_updates": [
+    2500,
+    4800,
+    7500
+  ],
+  "training_updates": 7500,
+  "training_originals": 60000,
+  "model_manifest_sha256": "2d570d47a799c5517951f62fe2e5eec7bc9db9ba7bbc0254967fed9a09739bad",
+  "sha256sums_sha256": "859fdc4132a6f6e1c9d55da151fcc1e62a14c9f8467cf109d48fbbaae1ad4a74",
+  "required_files": 11
+}

@@ -1,0 +1,25 @@
+{
+  "run_id": "m2-a1004-20261128T073527Z",
+  "best_checkpoint": "update-004800",
+  "data_archive_sha256": "35ca1851d9483b3733ffa5393019ffa0354473c6d3430a49caba63611de26570",
+  "validation_updates": [
+    2500,
+    4800,
+    7500
+  ],
+  "training_updates": 7500,
+  "training_originals": 60000,
+  "model_manifest_sha256": "2d570d47a799c5517951f62fe2e5eec7bc9db9ba7bbc0254967fed9a09739bad",
+  "sha256sums_sha256": "859fdc4132a6f6e1c9d55da151fcc1e62a14c9f8467cf109d48fbbaae1ad4a74",
+  "required_files": 11,
+  "a100_handoff_sha256": "cfe3f9996d0cbdd5ebf32ca2d567e5eae37f89f193e6544871e07ce2986c9e38",
+  "gb10_received_verified": true,
+  "gb10_verified_files": 11,
+  "model_manifest": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-final-20261128T073527Z/receive/m2/m2-a1004-20261128T073527Z/model/manifest.json",
+  "selected_update": 4800,
+  "reused_step4800_weight_files": [
+    "lora.safetensors",
+    "readout.safetensors"
+  ],
+  "received_at": "2026-11-30T04:00:49.243846+00:00"
+}
