@@ -1,0 +1,27 @@
+{
+  "ashare_and_external_lock": "da7cd04c090768bd08dafab0a11070711402721d",
+  "previous_results": {
+    "2500": {
+      "run_id": "m2-step2500-20261129",
+      "commit": "68ef1b913d56a3f4b52c4b96fc9c31ca959a94f4",
+      "report": "docs/benchmarks/m2-step2500/report.md"
+    },
+    "4800": {
+      "run_id": "m2-step4800-20261129",
+      "commit": "c34d1b09e9cf9f44e7413f5b23920f46f8b6150d",
+      "report": "docs/benchmarks/m2-step4800/report.md"
+    }
+  },
+  "files_sha256": {
+    "m0-finben_bigdata-metrics.json": "5c568650e6a4f9d14ee2cc0bccfaa46914b2c0185f9b630caee4021bf1345090",
+    "m0-finben_acl-metrics.json": "d64663f3a58a2fff1db1fab263f2c83f0fe18709f728295bc2d3730b5a6f3cd0",
+    "m0-alphafin_test-metrics.json": "f9618b5c13d19441d2853c20461b60e49f455c7252891c982993bcef731cc7ab",
+    "m0-pi_round2_full-metrics.json": "797cdcd7c41b3f33abdbf2377e96906310410807897503c53ef3ddffbefee259",
+    "m0-pi-summary.json": "96ae9677ec2ce49c539f6544e1275f274102167981dbe3d4f447c4ebe6fbde6e",
+    "m1-finben_bigdata-metrics.json": "820ba08d7a4193622ee083164afffc7d1097cd31193c72df429f8c3f0863e101",
+    "m1-finben_acl-metrics.json": "bc62c5a60962b2029d8dca854b9cb4a9bf547bf6ed07037603b02c2fa049f138",
+    "m1-alphafin_test-metrics.json": "e42a5a2fced695e264a25d40e96ea2c99169c87af2bce95fd7536511751053af",
+    "m1-pi_round2_full-metrics.json": "49c564b725c94c6e74c24b6b4bc460d342c4990e30b895a876ca41ce96e58937",
+    "m1-pi-summary.json": "544264471596803419c7e66f8b4a6fef2f8051f7a6db6f6018e8078653a7d881"
+  }
+}

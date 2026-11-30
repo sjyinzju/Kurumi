@@ -1,0 +1,26 @@
+{
+  "complete_marker_sha256": "9cdff7ef6435afcb17b75d21c1dd19e8866e4cdd1b9ac3f69cbb7526071b589b",
+  "data_archive_sha256": "35ca1851d9483b3733ffa5393019ffa0354473c6d3430a49caba63611de26570",
+  "files_sha256": {
+    "checkpoints/step-00007500/READY.json": "1e6fe842f4e76030f2917f49d1411b7cc009da21d66b919a251922a912b0bc6c",
+    "provenance/summary.json": "62ad591f5c35cd679f7ff29875d5a9b9b67c10d26bf2463af7fb1afc1188bbf9",
+    "validation/update-007500/lora.safetensors": "ff48bca61739b5ab3fbdcc117f33807781648b578cf1a71e0ca6f53abeaebb6f",
+    "validation/update-007500/manifest.json": "b38294cf36cf33b6171b7b823e96f9d09ebab7781434d6f1f6bc7bc3f105394b",
+    "validation/update-007500/predictions.jsonl": "183adaaef0afb66f35dad763357b08cfa0b97b93e6640580ee80da3f61699f91",
+    "validation/update-007500/readout.safetensors": "c1bbbf19a591b48972f6eb60e26313e2790ff5a31aa82f50d0c08989478790f6",
+    "validation/update-007500/validation.json": "eca6d6d34ff8f152d8db6074d60bbcf6601dcc92bb5e2ea1201f377673dc8e86"
+  },
+  "hf_complete_commit": "51c1a54593705af6515d25b98039db54cfde0c0e",
+  "hf_repository_private": false,
+  "model_manifest": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-step7500-20261130/receive/m2/m2-a1004-20261128T073527Z/validation/update-007500/manifest.json",
+  "model_manifest_sha256": "b38294cf36cf33b6171b7b823e96f9d09ebab7781434d6f1f6bc7bc3f105394b",
+  "official_selected_update": 4800,
+  "received_utc": "2026-11-30T05:49:27.228179+00:00",
+  "run_id": "m2-a1004-20261128T073527Z",
+  "schema": "kurumi-terminal-step7500-source-v1",
+  "sha256sums_sha256": "754494be26d13790e48c59fb9fc6ab8fc8a52e54664e76a15a6b1b666a506e8f",
+  "source_checkpoint": "validation/update-007500",
+  "stage_run_id": "m2-step7500-20261130",
+  "training_originals": 60000,
+  "training_updates": 7500
+}

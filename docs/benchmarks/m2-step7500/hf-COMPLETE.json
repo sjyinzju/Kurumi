@@ -1,0 +1,26 @@
+{
+  "assets": {
+    "data": {
+      "path": "assets/m2-v3-60k-ready/35ca1851d9483b3733ffa5393019ffa0354473c6d3430a49caba63611de26570/m2-v3-60k-ready.tar.gz",
+      "sha256": "35ca1851d9483b3733ffa5393019ffa0354473c6d3430a49caba63611de26570",
+      "size": 524756579
+    },
+    "m1": {
+      "path": "assets/m1/m1-finance-20261125T071740Z/kurumi-m1-portable.tar",
+      "sha256": "7ebb637dc53b25ec092492900a5cdfecd4cedd68ab35d33aa8e56122805fcada",
+      "size": 495360000
+    }
+  },
+  "best_checkpoint": "update-004800",
+  "data_archive_sha256": "35ca1851d9483b3733ffa5393019ffa0354473c6d3430a49caba63611de26570",
+  "model_manifest_sha256": "2d570d47a799c5517951f62fe2e5eec7bc9db9ba7bbc0254967fed9a09739bad",
+  "repo_id": "sjyinzju/Kurumi-Research",
+  "required_files": 575,
+  "run_id": "m2-a1004-20261128T073527Z",
+  "sha256sums_sha256": "754494be26d13790e48c59fb9fc6ab8fc8a52e54664e76a15a6b1b666a506e8f",
+  "validation_updates": [
+    2500,
+    4800,
+    7500
+  ]
+}

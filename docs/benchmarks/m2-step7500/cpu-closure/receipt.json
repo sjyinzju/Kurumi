@@ -1,0 +1,50 @@
+{
+  "schema": "kurumi-m2-step7500-cpu-closure-correction-v1",
+  "job_id": "4500",
+  "verified_at_utc": "2026-11-30T05:59:12.053662+00:00",
+  "files": {
+    "scripts/m2_step7500_pi.py": {
+      "initial_sha256": "ef93c3f54638dd9025b5f4fcd9880ce796bef5dfa7da8e77f575ed059add3343",
+      "active_sha256": "f4ec46319b65a6705f12b94496294fe1e1d1b4e5ad3d214bb1f301a6da251317"
+    },
+    "scripts/m2_step7500_state.py": {
+      "initial_sha256": "b5282ac623c73371a8368028f0673f69739f45bcd23062fed7ba0290a958b6d0",
+      "active_sha256": "3788d4e1e3ea89c39f2f6a7c7ed77e07e647f16911118defba2329daad3ac38d"
+    }
+  },
+  "prior_completed_pi_fixture": {
+    "decisions": 90,
+    "questions": 2070,
+    "policies": {
+      "pick>=0.5": {
+        "min_pick_probability": 0.5,
+        "equity_marks": 91,
+        "name": "karpo-m2 [pick>=0.5]",
+        "kind": "model",
+        "final_usd": 978.24,
+        "return_pct": -2.18,
+        "max_drawdown_pct": -2.57,
+        "switches": 4,
+        "steps_in_cash": 86,
+        "best_choice_hits": "2/90",
+        "policy": "pick>=0.5"
+      },
+      "pick": {
+        "min_pick_probability": 0.0,
+        "equity_marks": 91,
+        "name": "karpo-m2 [pick]",
+        "kind": "model",
+        "final_usd": 1084.49,
+        "return_pct": 8.45,
+        "max_drawdown_pct": -6.22,
+        "switches": 42,
+        "steps_in_cash": 1,
+        "best_choice_hits": "22/90",
+        "policy": "pick",
+        "before_release_usd": 1084.49,
+        "after_release_usd": null,
+        "release_split_point": "none in window"
+      }
+    }
+  }
+}

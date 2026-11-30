@@ -1,0 +1,51 @@
+{
+  "hf_complete_commit": "51c1a54593705af6515d25b98039db54cfde0c0e",
+  "selected_update": 7500,
+  "source_checkpoint": "validation/update-007500",
+  "run_id": "m2-a1004-20261128T073527Z",
+  "model_manifest_sha256": "b38294cf36cf33b6171b7b823e96f9d09ebab7781434d6f1f6bc7bc3f105394b",
+  "gb10_received_verified": true,
+  "eval_run_id": "m2-step7500-20261130",
+  "slurm_job_id": "4500",
+  "model_loaded": true,
+  "first_valid_prediction_written": true,
+  "prediction_path": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-step7500-20261130/external/karpo-m2/m2-step7500-20261130/finben_bigdata/responses.jsonl",
+  "prediction_written_at": "2026-11-30T06:01:13.769866+00:00",
+  "prediction_sample_id": "finben_bigdata:0",
+  "cache_identity_sha256": "e64962e93c550aa7e3ba82a1fbe2f34807525b572f600c9a2391f7f132d9bcdd",
+  "probe": {
+    "sample_id": "CN|CN-603788.SH|2024-03-08",
+    "max_abs_probability_delta": 0.007463693618774414,
+    "atol": 0.02,
+    "rtol": 0.02,
+    "probabilities": [
+      [
+        0.01885930635035038,
+        0.2123125195503235,
+        0.28080204129219055,
+        0.022183284163475037,
+        0.269532173871994,
+        0.1695963740348816,
+        0.02671428956091404
+      ],
+      [
+        0.018374504521489143,
+        0.2517416477203369,
+        0.2981448471546173,
+        0.006762491073459387,
+        0.2472933828830719,
+        0.15474633872509003,
+        0.02293672040104866
+      ],
+      [
+        0.03074631094932556,
+        0.3812134861946106,
+        0.30431389808654785,
+        0.0025701841805130243,
+        0.16953295469284058,
+        0.09168864041566849,
+        0.01993451826274395
+      ]
+    ]
+  }
+}
