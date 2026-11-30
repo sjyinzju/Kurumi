@@ -50,12 +50,23 @@ EXPLICIT_CODE = re.compile(
     r"|[（(]\s*(?:[A-Z]{2}\s*)?(\d{6})(?:\.(?:SH|SZ|BJ))?\s*[）)]"
     r"|(?<!\d)(\d{6})\.(?:SH|SZ|BJ)\b"
 )
-ROBOT_ISSUER_CODE = re.compile(r"\s*[（(]\s*(?:SZ\s*)?300024(?:\.SZ)?\s*[）)]", re.I)
-ROBOT_ISSUER_ACTION = re.compile(
+AMBIGUOUS_ISSUERS = {
+    "机器人": ("300024", "新松", ""),
+    "太阳能": ("000591", "中节能", ""),
+    "新产业": ("300832", "", "生物医学工程股份有限公司"),
+    "金太阳": ("300606", "", "研磨股份有限公司"),
+}
+STOCK_CODE_QUALIFIER = {
+    name: re.compile(rf"\s*[（(]\s*(?:SZ\s*)?{code}(?:\.SZ)?\s*[）)]", re.I)
+    for name, (code, _, _) in AMBIGUOUS_ISSUERS.items()
+}
+ISSUER_REPORTING_CONTEXT = re.compile(
     r"\s*(?:公告称|(?:近日|日前|于?\d{1,2}月\d{1,2}日(?:晚间)?)?"
-    r"(?:(?:发布|披露)(?:了)?[^，,。；]{0,12}(?:公告|报告)|在(?:互动易|互动平台)(?:表示|回复))|"
-    r"(?:全资|控股)子公司新松)"
+    r"(?:(?:发布|披露)(?:了)?[^，,。；]{0,12}(?:公告|(?:年度|半年度|季度)报告|业绩预告|业绩快报|年报)|"
+    r"在(?:互动易|互动平台)(?:表示|回复)))"
 )
+ROBOT_SUBSIDIARY = re.compile(r"\s*(?:全资|控股)子公司新松")
+GOLD_SUN_OPERATIONS = re.compile(r"\s*(?:近日|近期)?表示[^。！？]{0,90}(?:精密研磨|钛合金|折叠屏|精密结构件)")
 CJK = re.compile(r"[\u3400-\u9fff]")
 SPACE = re.compile(r"\s+")
 CHROME = re.compile(
@@ -107,14 +118,20 @@ def code_parts(ts_code):
 
 
 def unambiguous_name(text, name, start, end):
-    if name != "机器人":
+    if name not in AMBIGUOUS_ISSUERS:
         return True
-    if text[max(0, start - 2):start] == "新松" or ROBOT_ISSUER_CODE.match(text, end):
+    _, prefix, suffix = AMBIGUOUS_ISSUERS[name]
+    if (prefix and text[max(0, start - len(prefix)):start] == prefix or suffix and text.startswith(suffix, end)
+            or STOCK_CODE_QUALIFIER[name].match(text, end)):
         return True
     lead = text[max(0, start - 6):start].rstrip("“\"")
     if lead.endswith(("证券简称:", "证券简称：", "股票简称:", "股票简称：")):
         return True
-    return (start == 0 or text[start - 1] in " \n\t，,。；;“\"、") and bool(ROBOT_ISSUER_ACTION.match(text, end))
+    if start and text[start - 1] not in " \n\t，,。；;“\"、":
+        return False
+    return bool(ISSUER_REPORTING_CONTEXT.match(text, end)
+                or name == "机器人" and ROBOT_SUBSIDIARY.match(text, end)
+                or name == "金太阳" and GOLD_SUN_OPERATIONS.match(text, end))
 
 
 class IdentityHistory:

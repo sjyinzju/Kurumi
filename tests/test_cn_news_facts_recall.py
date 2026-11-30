@@ -51,6 +51,19 @@ def test_robot_company_alias_requires_a_qualified_issuer_mention():
         assert unambiguous_name(text, "机器人", start, start + 3)
 
 
+def test_industry_terms_and_unrelated_company_names_need_company_evidence():
+    pairs = [
+        ("太阳能", "通威太阳能获光伏硅片订单", "中节能太阳能股份有限公司公告"),
+        ("新产业", "发展战新产业显著增加资本投入", "深圳市新产业生物医学工程股份有限公司"),
+        ("金太阳", "注销安徽金太阳医药经营有限公司", "金太阳近期表示，钛合金应用成本大幅降低"),
+    ]
+    for name, unrelated, company in pairs:
+        start = unrelated.index(name)
+        assert not unambiguous_name(unrelated, name, start, start + len(name))
+        start = company.index(name)
+        assert unambiguous_name(company, name, start, start + len(name))
+
+
 def test_economic_information_daily_requires_the_dated_headline_and_body(tmp_path):
     title = "公司把改造生产线列为本年重点"
     text = "公司计划改造三条生产线，预计下半年投产。"
