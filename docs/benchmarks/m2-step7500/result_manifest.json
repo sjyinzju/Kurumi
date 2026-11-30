@@ -12,11 +12,12 @@
     "external_benchmarks": [
       "finben_bigdata",
       "finben_acl",
-      "alphafin_test"
+      "alphafin_test",
+      "pi_round2_full"
     ],
     "first_ashare": true,
     "first_external": true,
-    "external_closure": false,
+    "external_closure": true,
     "single_card_continuation": false,
     "fully_closed": false
   },
@@ -40,8 +41,20 @@
     "external/finben_bigdata/metrics.json": "ac2f5ff077500d1a2c77b3dcc74f0fdd49a47555601574bbb4fe13f68236974f",
     "external/finben_bigdata/predictions.parquet": "f17e276d91f48fab9556f4014f5831a7737045ab87f184a21db99fda315aec59",
     "external/finben_bigdata/responses.jsonl.gz": "7098b8f74eb65e2ebe3f5b8fb347afad7b2a641d799fb1e598375018cce41e14",
-    "external-comparison.csv": "b8788fcd64c2bf32be26f6c1f6d878c1cef8aaa03e8d581847434e8cdf3112b4",
-    "external-comparison.json": "bbd36604be04c94feb5d01affd39933d0fbeec0565a00232b64bd74fcc25b0ca",
+    "external/pi_round2_full/answers_karpo-m2.jsonl": "d6b34199f49b45be3f98eca2a346a69cbfa351b308950b839ae4a137f9f7c946",
+    "external/pi_round2_full/metrics.json": "7a4cbcf8deec97e697cabe47bbc8a7e8e25b5f05fd0502b847b685f53db750eb",
+    "external/pi_round2_full/official_actions.csv": "973d3cd68a2140e6b28e7dae0542b57d99c1e64747333b6225542b8d80346550",
+    "external/pi_round2_full/official_equity.csv": "07cd9a062f476d3ba1cbc8437538b6f986a9c46d1bb964878207c554bbf5d5fc",
+    "external/pi_round2_full/pick_actions.csv": "54664a48b81bfcbab638d03b26b8b229b4e92adb6cbe718fb0c80ee442cac031",
+    "external/pi_round2_full/pick_equity.csv": "d6e2536444e55523173fbc0c617c197ad84794cc2fe75d495a61ee4a57732370",
+    "external/pi_round2_full/policies.json": "3337003daa821ccb089f4db8667fe8a925b689db888dc8c758a9ee03f82c62c4",
+    "external/pi_round2_full/responses.jsonl.gz": "3531c02b2adad94d1cc0b3ad01fc059c86165879b08e96f796a28bda2d00b800",
+    "external/pi_round2_full/summary.json": "40b1d3c8aa95d5676ca2080448eddee8b02d78a41387309d3bb8c4dd039bbca0",
+    "external/run_manifest.json": "b1b803955fc79d0098f8db920cd84b8d8f83718f4a0db0ede234babfa1c95117",
+    "external/summary.csv": "70df13a5268510a410c0d1862fb35b47d4c5221d278bf94284f62acb9aff5579",
+    "external-comparison.csv": "083104b08f23e0493a7c52416eb2ff45000aa27aff5d6d23c2afcea1e5829290",
+    "external-comparison.json": "e8d55e2c60575f39503cd054b00ff2acb32c715b33109b8bd8f0975feb494ea7",
+    "external-complete.json": "b218d0b2636ca2e6941d64d34898cedc12d4ab08f8496285a5946a19deb928f4",
     "first-ashare.json": "96c606caf7ac12242da99e0f5a2be4709747f40a3ff48b9324acb655e3516ffd",
     "first-external.json": "837fd019959da3f2b843f0e4bed9437eef83c55e8e0ea084777337ffc0ef13ea",
     "gb10-received.json": "ac903210f98a051a91b7ab64891665759f2539a0193e6fc9b278272e2a0bb496",
@@ -58,7 +71,7 @@
     "history/m1-pi_round2_full-metrics.json": "49c564b725c94c6e74c24b6b4bc460d342c4990e30b895a876ca41ce96e58937",
     "history/provenance.json": "df2835eae11f21a4ccb2fbdfef2b34afdb5e40ad5cf3e429170bef38b14b7cd2",
     "model_manifest.json": "b38294cf36cf33b6171b7b823e96f9d09ebab7781434d6f1f6bc7bc3f105394b",
-    "report.md": "5fbc0e80fb493f75f5b673f69d041b86ab81480b3310ccca2d264150ef1ef096"
+    "report.md": "68ceea9fe95977d769af4fbdbfbed31a51e2462690424583b76153725f4587ff"
   },
   "m0_m1_ashare_commit": "da7cd04c090768bd08dafab0a11070711402721d",
   "previous_complete_reports": {

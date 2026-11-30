@@ -1,0 +1,46 @@
+{
+  "schema": "kurumi-pi-two-frozen-policies-v1",
+  "model": "karpo-m2",
+  "round": "round2/full",
+  "decisions": 90,
+  "questions": 2070,
+  "policies": {
+    "pick>=0.5": {
+      "min_pick_probability": 0.5,
+      "equity_marks": 91,
+      "name": "karpo-m2 [pick>=0.5]",
+      "kind": "model",
+      "final_usd": 1024.71,
+      "return_pct": 2.47,
+      "max_drawdown_pct": -4.05,
+      "switches": 10,
+      "steps_in_cash": 83,
+      "best_choice_hits": "3/90",
+      "policy": "pick>=0.5"
+    },
+    "pick": {
+      "min_pick_probability": 0.0,
+      "equity_marks": 91,
+      "name": "karpo-m2 [pick]",
+      "kind": "model",
+      "final_usd": 983.08,
+      "return_pct": -1.69,
+      "max_drawdown_pct": -9.03,
+      "switches": 40,
+      "steps_in_cash": 1,
+      "best_choice_hits": "20/90",
+      "policy": "pick",
+      "before_release_usd": 983.08,
+      "after_release_usd": null,
+      "release_split_point": "none in window"
+    }
+  },
+  "files_sha256": {
+    "summary.json": "40b1d3c8aa95d5676ca2080448eddee8b02d78a41387309d3bb8c4dd039bbca0",
+    "official_actions.csv": "748bd3fd33653e4755a097b6890061f1ddf8269113a43ebe7c22783ba20620ac",
+    "official_equity.csv": "a02116d732e41eb0813d58aabfc5b0ddab27c9c41646aed5c425ab66df000bc5",
+    "pick_actions.csv": "54664a48b81bfcbab638d03b26b8b229b4e92adb6cbe718fb0c80ee442cac031",
+    "pick_equity.csv": "d6e2536444e55523173fbc0c617c197ad84794cc2fe75d495a61ee4a57732370",
+    "answers_karpo-m2.jsonl": "d6b34199f49b45be3f98eca2a346a69cbfa351b308950b839ae4a137f9f7c946"
+  }
+}

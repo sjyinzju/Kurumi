@@ -2,7 +2,7 @@
 
 M2 正式训练完成 7,500 次更新，覆盖全部 60,000 条训练原样本。正式最佳模型按固定 3,000 条验证选定第 4,800 步。M2-step7500 独立加载训练归档中 `validation/update-007500` 的完整 LoRA 和 Readout，并沿用原始 Karpo 基座。 [权重和训练回执](gb10-received.json) · [固定 Hugging Face 归档](https://huggingface.co/sjyinzju/Kurumi-Research/tree/51c1a54593705af6515d25b98039db54cfde0c0e)
 
-M2-step7500 已完成 3 / 4 项外部评测，A 股已发布 2,000 / 2,000 条校准和 0 / 6,000 条测试。表中空白位置等待相应评测落盘。
+M2-step7500 已完成 4 / 4 项外部评测，A 股已发布 2,000 / 2,000 条校准和 0 / 6,000 条测试。表中空白位置等待相应评测落盘。
 
 ## A 股收益预测
 
@@ -46,12 +46,14 @@ BigData22、ACL18 和 AlphaFin 使用相同的原生方向评价。PI 两种策�
 | AlphaFin-Test | mcc | -0.02131 | -0.03503 | 0.00000 | 0.20186 | 0.19145 |
 | AlphaFin-Test | nll | 1.11055 | 1.03802 | 0.69703 | 0.67684 | 0.67336 |
 | AlphaFin-Test | brier | 0.36686 | 0.35521 | 0.25163 | 0.23989 | 0.23723 |
-| PI Trading Arena `pick>=0.5` | final_usd | 816.38000 | 836.02000 | 1000.00000 | 978.24000 | — |
-| PI Trading Arena `pick>=0.5` | return_pct | -18.36000 | -16.40000 | 0.00000 | -2.18000 | — |
-| PI Trading Arena `pick>=0.5` | max_drawdown_pct | -20.88000 | -20.48000 | 0.00000 | -2.57000 | — |
-| PI Trading Arena `pick` | final_usd | 826.87000 | 871.37000 | 1068.55000 | 1084.49000 | — |
-| PI Trading Arena `pick` | return_pct | -17.31000 | -12.86000 | 6.86000 | 8.45000 | — |
-| PI Trading Arena `pick` | max_drawdown_pct | -21.20000 | -18.05000 | -8.97000 | -6.22000 | — |
+| PI Trading Arena `pick>=0.5` | final_usd | 816.38000 | 836.02000 | 1000.00000 | 978.24000 | 1024.71000 |
+| PI Trading Arena `pick>=0.5` | return_pct | -18.36000 | -16.40000 | 0.00000 | -2.18000 | 2.47000 |
+| PI Trading Arena `pick>=0.5` | max_drawdown_pct | -20.88000 | -20.48000 | 0.00000 | -2.57000 | -4.05000 |
+| PI Trading Arena `pick` | final_usd | 826.87000 | 871.37000 | 1068.55000 | 1084.49000 | 983.08000 |
+| PI Trading Arena `pick` | return_pct | -17.31000 | -12.86000 | 6.86000 | 8.45000 | -1.69000 |
+| PI Trading Arena `pick` | max_drawdown_pct | -21.20000 | -18.05000 | -8.97000 | -6.22000 | -9.03000 |
+
+[PI 官方持仓](external/pi_round2_full/official_actions.csv) · [PI pick 持仓](external/pi_round2_full/pick_actions.csv) · [两条净值与策略核验](external/pi_round2_full/policies.json)
 
 ## 源结果与执行记录
 

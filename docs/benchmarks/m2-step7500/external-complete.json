@@ -1,0 +1,29 @@
+{
+  "run_id": "m2-a1004-20261128T073527Z",
+  "model_manifest_sha256": "b38294cf36cf33b6171b7b823e96f9d09ebab7781434d6f1f6bc7bc3f105394b",
+  "hf_complete_commit": "51c1a54593705af6515d25b98039db54cfde0c0e",
+  "selected_update": 7500,
+  "source_checkpoint": "validation/update-007500",
+  "state": "COMPLETE",
+  "eval_run_id": "m2-step7500-20261130",
+  "coverage": {
+    "finben_bigdata": 1472,
+    "finben_acl": 3720,
+    "alphafin_test": 1000,
+    "pi_round2_full": 90
+  },
+  "files_sha256": {
+    "external/karpo-m2/m2-step7500-20261130/run_manifest.json": "b1b803955fc79d0098f8db920cd84b8d8f83718f4a0db0ede234babfa1c95117",
+    "external/karpo-m2/m2-step7500-20261130/pi_round2_full/replay/rounds/round2/full/policies.json": "3337003daa821ccb089f4db8667fe8a925b689db888dc8c758a9ee03f82c62c4",
+    "external/karpo-m2/m2-step7500-20261130/summary.csv": "70df13a5268510a410c0d1862fb35b47d4c5221d278bf94284f62acb9aff5579",
+    "gb10-external-first.json": "837fd019959da3f2b843f0e4bed9437eef83c55e8e0ea084777337ffc0ef13ea",
+    "external/karpo-m2/m2-step7500-20261130/finben_bigdata/metrics.json": "ac2f5ff077500d1a2c77b3dcc74f0fdd49a47555601574bbb4fe13f68236974f",
+    "external/karpo-m2/m2-step7500-20261130/finben_bigdata/responses.jsonl": "589dad98b4de6394eefbc6359d95b9798e2a46f9ae63f3e69245267d706234ff",
+    "external/karpo-m2/m2-step7500-20261130/finben_acl/metrics.json": "e4e335c8fa66e2da5876e6ea0c36bf203a7195255bf3b18686c55b91fbf1dc50",
+    "external/karpo-m2/m2-step7500-20261130/finben_acl/responses.jsonl": "f640ae30323da54f743ca557bb59d9f075e848d63ae209d6606147536ac293a7",
+    "external/karpo-m2/m2-step7500-20261130/alphafin_test/metrics.json": "274a4211efeb81a884e249f6511144491c5f80876e378fb08f6d8913402845f2",
+    "external/karpo-m2/m2-step7500-20261130/alphafin_test/responses.jsonl": "d05c46794422bd26ea95438acf34193ae5d8d497b9f44840c1fcea9632956c30",
+    "external/karpo-m2/m2-step7500-20261130/pi_round2_full/metrics.json": "7a4cbcf8deec97e697cabe47bbc8a7e8e25b5f05fd0502b847b685f53db750eb",
+    "external/karpo-m2/m2-step7500-20261130/pi_round2_full/responses.jsonl": "6a089d000fb2f7d2f72e6075a7b46bd7a9114ec4de97c15eee27ceecfe594ba1"
+  }
+}

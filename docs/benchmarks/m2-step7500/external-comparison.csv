@@ -22,3 +22,5 @@ pi_round2_full,PI Trading Arena,m2_step2500,90,2070,pick>=0.5,,,,,,,,,,,1000.0,0
 pi_round2_full,PI Trading Arena,m2_step2500,90,2070,pick,,,,,,,,,,,1068.55,6.86,-8.97,43,1,20/90
 pi_round2_full,PI Trading Arena,m2_step4800,90,2070,pick>=0.5,,,,,,,,,,,978.24,-2.18,-2.57,4,86,2/90
 pi_round2_full,PI Trading Arena,m2_step4800,90,2070,pick,,,,,,,,,,,1084.49,8.45,-6.22,42,1,22/90
+pi_round2_full,PI Trading Arena,m2_step7500,90,2070,pick>=0.5,,,,,,,,,,,1024.71,2.47,-4.05,10,83,3/90
+pi_round2_full,PI Trading Arena,m2_step7500,90,2070,pick,,,,,,,,,,,983.08,-1.69,-9.03,40,1,20/90

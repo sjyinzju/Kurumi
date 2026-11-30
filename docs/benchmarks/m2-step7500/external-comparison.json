@@ -352,6 +352,34 @@
       "switches": 42,
       "steps_in_cash": 1,
       "best_choice_hits": "22/90"
+    },
+    {
+      "benchmark_id": "pi_round2_full",
+      "benchmark": "PI Trading Arena",
+      "model": "m2_step7500",
+      "originals": 90,
+      "questions": 2070,
+      "policy": "pick>=0.5",
+      "final_usd": 1024.71,
+      "return_pct": 2.47,
+      "max_drawdown_pct": -4.05,
+      "switches": 10,
+      "steps_in_cash": 83,
+      "best_choice_hits": "3/90"
+    },
+    {
+      "benchmark_id": "pi_round2_full",
+      "benchmark": "PI Trading Arena",
+      "model": "m2_step7500",
+      "originals": 90,
+      "questions": 2070,
+      "policy": "pick",
+      "final_usd": 983.08,
+      "return_pct": -1.69,
+      "max_drawdown_pct": -9.03,
+      "switches": 40,
+      "steps_in_cash": 1,
+      "best_choice_hits": "20/90"
     }
   ]
 }
