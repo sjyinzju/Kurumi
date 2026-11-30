@@ -295,6 +295,8 @@ class PartitionWriter:
 
 
 def model_evidence(row, body, body_hash, identity, day, relations, budget, cache, profile, rule_hash):
+    if not (row.get("title") or "").strip():
+        return []
     signature = [rule_hash, budget.revision, profile, row["kind"], row["document_class"], row["raw_hash"],
                  body_hash, row["title"], row.get("publisher"), row["provider"], row["published_raw"], relations,
                  row.get("_readable_ranges")]

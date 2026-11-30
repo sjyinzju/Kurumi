@@ -483,6 +483,17 @@ def test_evidence_cache_distinguishes_normalized_body_revisions(tmp_path):
     assert "11%" in choices[0][0][2] and "12%" in choices[1][0][2]
 
 
+def test_news_without_a_source_title_is_ineligible_for_model_evidence(tmp_path):
+    body = "全年行业需求增加11%，新增订单增长。"
+    identity = SimpleNamespace(mentions=lambda text, day: ())
+    links = [("market", "CN", "market_background", "original")]
+    row = dict(kind="news", document_class="news", publisher="报纸", provider="paper",
+               published_raw="2025-02-17", raw_hash="original-bytes")
+    for title in ("", "　 "):
+        assert model_evidence(row | {"title": title}, body, sha(body.encode()), identity, date(2025, 2, 17),
+                              links, TestBudget(), tmp_path, "conservative", "fixed-rules") == []
+
+
 def test_news_late_subject_and_passive_role_keep_company_context():
     actors = {"甲方科技": "first", "乙方电子": "second"}
 
