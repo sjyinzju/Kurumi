@@ -35,7 +35,21 @@
     "model_manifest.json": "2d570d47a799c5517951f62fe2e5eec7bc9db9ba7bbc0254967fed9a09739bad",
     "node-placement.json": "affe7281b8e7bdc9f888482d722acea9e4f6f676138ce0e06896ab15b5f2989d",
     "placement-controller.sh": "feb868bb744dbb06dd524c8b345744eb16fe92ec42b9d6742a299abb7e8d1192",
-    "report.md": "f969616166c083d405bdea018504614fcbd061ca90da0e207b71582739ec2e6a",
-    "single-or-dual.sh": "091d9a3be36245082865da818a235001fa0627ada4235bad4430b5c227d1cc4e"
+    "report.md": "1900891c57789534d92c32cc7e47ebc7b783b60f0bfbdd0f68c0c9acff8a2a40",
+    "single-or-dual.sh": "091d9a3be36245082865da818a235001fa0627ada4235bad4430b5c227d1cc4e",
+    "superseded-allocation.json": "3ac4bd8903921adb3c1865509e8433ada992ca85fbc3c4e65a808aa18e4e0744"
+  },
+  "allocation_state": "SUPERSEDED_BY_COMPLETE_IDENTICAL_CHECKPOINT",
+  "authoritative_best_evaluation": {
+    "run_id": "m2-step4800-20261129",
+    "commit": "c34d1b09e9cf9f44e7413f5b23920f46f8b6150d",
+    "report": "docs/benchmarks/m2-step4800/report.md",
+    "calibration_originals": 2000,
+    "test_originals": 6000,
+    "external_benchmarks": 4,
+    "weights_sha256": {
+      "lora": "8a8bb2fea70a418195f63c9f3617a36f62ababd0444c46ecf53a44c12c875c73",
+      "readout": "78ee3f1ac543a4b680735e42b0de6bef821247c810b6ea73e08b8fc85a1dd5d7"
+    }
   }
 }

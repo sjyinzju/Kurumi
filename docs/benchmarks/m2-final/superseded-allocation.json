@@ -1,0 +1,34 @@
+{
+  "schema": "kurumi-stopped-repeated-evaluation-v1",
+  "job_id": "4498",
+  "slurm_state": "CANCELLED",
+  "selected_update": 4800,
+  "model_manifest_sha256": "2d570d47a799c5517951f62fe2e5eec7bc9db9ba7bbc0254967fed9a09739bad",
+  "a100_handoff_sha256": "cfe3f9996d0cbdd5ebf32ca2d567e5eae37f89f193e6544871e07ce2986c9e38",
+  "a_share": {
+    "calibration": 499
+  },
+  "a_share_sha256": "a2751f208232356442bcc68a59b9d21bf49e298beaa256b7e73f46711b85fa8a",
+  "external": {
+    "finben_acl": {
+      "rows": 662,
+      "responses_sha256": "4fb75931f306abb38accd288aac536f40ed7b70f0aad68b1b0f420ca351e12a2",
+      "metrics_saved": false
+    },
+    "finben_bigdata": {
+      "rows": 1472,
+      "responses_sha256": "6d7a073a884a985ccf5e359036d45d29b27d9b01b3d8ec1da6696dcf6d366faa",
+      "metrics_saved": true
+    }
+  },
+  "reuse_full_step4800": {
+    "run_id": "m2-step4800-20261129",
+    "commit": "c34d1b09e9cf9f44e7413f5b23920f46f8b6150d",
+    "report": "docs/benchmarks/m2-step4800/report.md"
+  },
+  "recorded_utc": "2026-11-30T05:42:30.439891+00:00",
+  "weights_sha256": {
+    "lora": "8a8bb2fea70a418195f63c9f3617a36f62ababd0444c46ecf53a44c12c875c73",
+    "readout": "78ee3f1ac543a4b680735e42b0de6bef821247c810b6ea73e08b8fc85a1dd5d7"
+  }
+}
