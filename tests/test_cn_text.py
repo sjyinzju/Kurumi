@@ -281,6 +281,21 @@ def test_news_facts_are_scoped_to_actor_and_keep_the_condition():
     assert raw[offsets[0]["start"]:offsets[0]["end"]] in picked
 
 
+def test_facts_with_identical_offsets_can_have_different_pagination():
+    row = dict(kind="announcement", document_class="periodic", title="甲方科技一季报",
+               provider="交易所", published_raw="2023-04-26")
+    table = (5, 45, 1, "本报告期 | 上年同期 | 同比增减")
+    prose = (5, 45, None, "本报告期较上年同期营业收入增加24%。")
+    prior = (0, 4, None, "营业数据")
+    packed, offsets, _, keys, count = pick_facts(row, [table, prose, prior], "issuer-a", "甲方科技",
+                                                   TestBudget(), "conservative")
+    assert [(span["start"], span["end"], span["page"]) for span in offsets] == [
+        (0, 4, None), (5, 45, None), (5, 45, 1),
+    ]
+    assert packed.splitlines()[-3:] == [prior[-1], prose[-1], table[-1]]
+    assert count == len(set(keys)) == 3
+
+
 def test_full_report_metric_keeps_period_header_currency_and_source_offsets():
     raw = ("封面\f主要财务数据\n\n单位：元 币种：人民币\n"
            "        本报告期          上年同期      本报告期比上年同期增减\n"

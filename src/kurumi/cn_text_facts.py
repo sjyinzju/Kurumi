@@ -745,7 +745,8 @@ def pick_facts(row, spans, issuer, name, budget, profile):
         if cost + 2 <= left:
             chosen.append((span, key))
             left -= cost + 2
-    chosen.sort()
+    # Prose and table spans can share offsets even when only the table has a page number.
+    chosen.sort(key=lambda item: (item[0][:2], item[0][2] is not None, item[0][2:], item[1]))
     while chosen:
         packed = heading + "\n" + "\n".join(span[-1] for span, _ in chosen)
         count = budget.count(packed)
