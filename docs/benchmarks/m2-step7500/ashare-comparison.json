@@ -100,6 +100,29 @@
         "nll_calibrated": 1.7128801853740996,
         "at_bound": false
       }
+    },
+    "m2_step7500": {
+      "1": {
+        "temperature": 1.086267952391301,
+        "valid_calibration_targets": 1999,
+        "nll_raw": 1.687976951690552,
+        "nll_calibrated": 1.6868607267052544,
+        "at_bound": false
+      },
+      "5": {
+        "temperature": 1.192627947755739,
+        "valid_calibration_targets": 1930,
+        "nll_raw": 1.6667484879980878,
+        "nll_calibrated": 1.6614481817135132,
+        "at_bound": false
+      },
+      "20": {
+        "temperature": 1.7184524364780855,
+        "valid_calibration_targets": 1722,
+        "nll_raw": 1.7732921121788061,
+        "nll_calibrated": 1.7180817883670851,
+        "at_bound": false
+      }
     }
   },
   "test": [

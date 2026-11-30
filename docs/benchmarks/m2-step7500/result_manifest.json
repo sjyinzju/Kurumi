@@ -7,7 +7,7 @@
   "training_originals": 60000,
   "official_selected_update": 4800,
   "coverage": {
-    "calibration_originals": 0,
+    "calibration_originals": 2000,
     "test_originals": 0,
     "external_benchmarks": [
       "finben_bigdata",
@@ -22,8 +22,9 @@
   "files_sha256": {
     "a100-fixed-validation.json": "eca6d6d34ff8f152d8db6074d60bbcf6601dcc92bb5e2ea1201f377673dc8e86",
     "archived-step7500.json": "55bc50b50ada3a7460397fce214808f57d28c8f3e2d263a0f54ad290422d0452",
+    "ashare/calibration_temperatures.json": "3279a0e93849d4b516dfa81064ff4fa4b2bbcf8d39c46eb9ccc3dab03b77a869",
     "ashare-comparison.csv": "eae2586e469f70e315a2e5e43b09d8e34a0b21b9afbb69c844a2f945a41cabbf",
-    "ashare-comparison.json": "497d6e3251484bf5303b25ae301e1448c70f77b52e41f1fa68d8942c0247fb31",
+    "ashare-comparison.json": "d5c2c49a01e31b468113cacd0a1baafaab4231017e8977226765432d3b717f5d",
     "cpu-closure/m2_step7500_pi.py": "f4ec46319b65a6705f12b94496294fe1e1d1b4e5ad3d214bb1f301a6da251317",
     "cpu-closure/m2_step7500_state.py": "3788d4e1e3ea89c39f2f6a7c7ed77e07e647f16911118defba2329daad3ac38d",
     "cpu-closure/receipt.json": "e5d7ce6c839dc797223c6848be850e2f1fcedebebf8c4210f5d045ef5a7dc8a6",
@@ -53,7 +54,7 @@
     "history/m1-pi_round2_full-metrics.json": "49c564b725c94c6e74c24b6b4bc460d342c4990e30b895a876ca41ce96e58937",
     "history/provenance.json": "df2835eae11f21a4ccb2fbdfef2b34afdb5e40ad5cf3e429170bef38b14b7cd2",
     "model_manifest.json": "b38294cf36cf33b6171b7b823e96f9d09ebab7781434d6f1f6bc7bc3f105394b",
-    "report.md": "9e4e5f3d6d6470f993c8ac6a8518d02b999bb8bdc710bfca7eb838a581c89856"
+    "report.md": "3b0dff343a224e335e79a29b94627e6668118c12f5c645ced7b6e53f94a1a200"
   },
   "m0_m1_ashare_commit": "da7cd04c090768bd08dafab0a11070711402721d",
   "previous_complete_reports": {
