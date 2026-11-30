@@ -8,7 +8,7 @@
     "external_benchmarks": [],
     "a100_external_benchmarks": [],
     "first_ashare": true,
-    "hf_archive_attested": false,
+    "hf_archive_attested": true,
     "first_both": true,
     "fully_closed": false
   },
@@ -22,9 +22,12 @@
     "execution.json": "d0ddea9c6c74feb159ecaf15204a5f04764820eb030c7b9d93079aa60d605148",
     "first-ashare.json": "834ff8f90438906ef99f978999b0a0a74d2a3d03db53750f27a7bee6d55b9fd4",
     "first-external.json": "29c9989759e34195f24eef75839dafd477ce57748c089bca16b41c892e9f2976",
+    "gb10-hf-archive-attestation.json": "b4df99db405c1cc9e5be33d0d6b53e2846fac7b948688fa68287146e8d23190e",
     "gb10-received.json": "acb29cdc8556fd9ab41e402696c2006f9f49147cc122a92ae01bea4eb9a312e7",
     "model_manifest.json": "2d570d47a799c5517951f62fe2e5eec7bc9db9ba7bbc0254967fed9a09739bad",
-    "report.md": "4223038cc2de524895a640118f78242112a24bec44157a0ad49de15a06dd0e9d",
+    "node-placement.json": "affe7281b8e7bdc9f888482d722acea9e4f6f676138ce0e06896ab15b5f2989d",
+    "placement-controller.sh": "feb868bb744dbb06dd524c8b345744eb16fe92ec42b9d6742a299abb7e8d1192",
+    "report.md": "8f28a0a8bdfad48a596eaf41234e22bfeb3d6b17a47d5164769cdf39524dd294",
     "single-or-dual.sh": "091d9a3be36245082865da818a235001fa0627ada4235bad4430b5c227d1cc4e"
   }
 }

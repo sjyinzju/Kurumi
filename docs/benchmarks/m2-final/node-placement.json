@@ -1,0 +1,14 @@
+{
+  "job_id": "4498",
+  "a100_handoff_sha256": "cfe3f9996d0cbdd5ebf32ca2d567e5eae37f89f193e6544871e07ce2986c9e38",
+  "ashare_node": "pgx04",
+  "ashare_original_rows_preserved": 23,
+  "request": "cpu=8,mem=216G,node=2,billing=8,gres/gpu=2",
+  "restart": 3,
+  "verified_rank_placement": [
+    "0 pgx04",
+    "1 pgx03"
+  ],
+  "placement_controller_sha256": "feb868bb744dbb06dd524c8b345744eb16fe92ec42b9d6742a299abb7e8d1192",
+  "recorded_at": "2026-11-30T05:07:05.152458+00:00"
+}

@@ -1,0 +1,47 @@
+{
+  "run_id": "m2-a1004-20261128T073527Z",
+  "hf_complete_commit": "51c1a54593705af6515d25b98039db54cfde0c0e",
+  "a100_handoff_sha256": "cfe3f9996d0cbdd5ebf32ca2d567e5eae37f89f193e6544871e07ce2986c9e38",
+  "model_manifest_sha256": "2d570d47a799c5517951f62fe2e5eec7bc9db9ba7bbc0254967fed9a09739bad",
+  "slurm_job_id": "4498",
+  "schema": "kurumi-m2-gb10-archive-attestation-v1",
+  "eval_run_id": "m2-eval-20261128T073527Z",
+  "gb10_received_verified": true,
+  "received_sha256": "acb29cdc8556fd9ab41e402696c2006f9f49147cc122a92ae01bea4eb9a312e7",
+  "complete_marker_sha256": "9cdff7ef6435afcb17b75d21c1dd19e8866e4cdd1b9ac3f69cbb7526071b589b",
+  "sha256sums_sha256": "754494be26d13790e48c59fb9fc6ab8fc8a52e54664e76a15a6b1b666a506e8f",
+  "hf_required_files": 575,
+  "hf_compared_gb10_files": [
+    "checkpoints/step-00007500/READY.json",
+    "model/lora.safetensors",
+    "model/manifest.json",
+    "model/probe.json",
+    "model/probe.plan.zlib",
+    "model/readout.safetensors",
+    "provenance/summary.json",
+    "validation/update-004800/predictions.jsonl",
+    "validation/update-004800/validation.json",
+    "validation/update-007500/validation.json"
+  ],
+  "hf_repository_private": false,
+  "selected_checkpoint": "update-004800",
+  "weights_sha256": {
+    "lora": "8a8bb2fea70a418195f63c9f3617a36f62ababd0444c46ecf53a44c12c875c73",
+    "readout": "78ee3f1ac543a4b680735e42b0de6bef821247c810b6ea73e08b8fc85a1dd5d7"
+  },
+  "lanes": {
+    "ashare": {
+      "receipt": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-final-20261128T073527Z/ashare/m2_final/FIRST_PREDICTIONS.json",
+      "receipt_sha256": "834ff8f90438906ef99f978999b0a0a74d2a3d03db53750f27a7bee6d55b9fd4",
+      "sample_id": "CN|CN-301122.SZ|2024-10-22",
+      "prediction": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-final-20261128T073527Z/ashare/m2_final/predictions.sqlite"
+    },
+    "external": {
+      "receipt": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-final-20261128T073527Z/gb10-external-first.json",
+      "receipt_sha256": "fea81ad37f5bce4730408c40682c2ba3145e931b7978886eb54d37857fd1c1e2",
+      "sample_id": "finben_bigdata:640",
+      "prediction": "/home/shijunyu/kurumi-research/runs/benchmarks/m2-final-20261128T073527Z/external/karpo-m2/m2-eval-20261128T073527Z/finben_bigdata/responses.jsonl"
+    }
+  },
+  "verified_at": "2026-11-30T05:18:25.427834+00:00"
+}

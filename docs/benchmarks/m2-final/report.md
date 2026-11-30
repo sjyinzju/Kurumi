@@ -17,3 +17,5 @@
 [step2500 全量报告](https://github.com/sjyinzju/Kurumi/blob/68ef1b913d56a3f4b52c4b96fc9c31ca959a94f4/docs/benchmarks/m2-step2500/report.md) · [step4800 全量报告](https://github.com/sjyinzju/Kurumi/blob/c34d1b09e9cf9f44e7413f5b23920f46f8b6150d/docs/benchmarks/m2-step4800/report.md)
 
 [执行与接收身份](execution.json) · [制品摘要](result_manifest.json)
+
+[Hugging Face 固定归档与 GB10 双路首批的验收回执](gb10-hf-archive-attestation.json)
