@@ -226,6 +226,22 @@
       "fn": 267
     },
     {
+      "benchmark_id": "alphafin_test",
+      "benchmark": "AlphaFin-Test",
+      "model": "m2_step7500",
+      "originals": 1000,
+      "actual_up": 484,
+      "predicted_up": 423,
+      "accuracy": 0.597,
+      "mcc": 0.19145274827326692,
+      "nll": 0.6733607174194257,
+      "brier": 0.23723139582754812,
+      "tp": 252,
+      "tn": 345,
+      "fp": 171,
+      "fn": 232
+    },
+    {
       "benchmark_id": "pi_round2_full",
       "benchmark": "PI Trading Arena",
       "model": "m0",
