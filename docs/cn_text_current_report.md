@@ -4,7 +4,7 @@
 
 ## 批量来源与核验
 
-- 国家统计局核验了 227 篇带原始公开时分的报告，入库 **0** 条具体行业事实。按正式表格抽取产量、营收、利润、房地产及出厂价格。直连期间有 38 篇工业报告、107 篇价格报告要求额外网页验证，其候选未计入已核验材料。 [国家统计局发布目录](https://www.stats.gov.cn/sj/zxfb/)
+- 国家统计局核验了 227 篇带原始公开时分的报告，入库 **4,660** 条具体行业事实。按正式表格抽取产量、营收、利润、房地产及出厂价格。直连期间有 38 篇工业报告、107 篇价格报告要求额外网页验证，其候选未计入已核验材料。 [国家统计局发布目录](https://www.stats.gov.cn/sj/zxfb/)
 - 证监会历史分类共读取 29 期原始附件，25 期通过公开日和文件日期核验。通过当时证券代码及发行人印证，冻结训练可复核的行业归属由 32,035 增至 49,011 条，即 53.39% → 81.69%。实际选入行业新闻的覆盖见下表。 [证监会分类发布目录](https://www.csrc.gov.cn/csrc/c100103/common_list.shtml)
 - 中国新闻网和公司原发档核验了 19 篇公司新闻、23 个事实槽。美国 Federal Register、欧盟官方公报、商务部、印度尼西亚及巴拿马公共档案新增 134 个外部事件证据版本及 159 个事实槽。两条巴拿马公告在原刊页面核验日期和事实，本机直连返回 403，回执缺少本地 PDF 原件散列。 [商务部公告](https://www.mofcom.gov.cn/zfxxgk/fdzdgknr/ztfl/blgg/art/2023/art_9068a63888cf412aa7b0c6a88c2b12b0.html) · [Federal Register API](https://www.federalregister.gov/reader-aids/developer-resources/rest-api) · [欧盟公开数据接口](https://op.europa.eu/en/web/eu-vocabularies/cellar)
 - XL-Sum 简体中文档实际读取 46,702 篇。包内缺发布日期，三条独立回源抽查未填补冻结公司样本空缺。CSMAR 使用现有授权查询返回 -2501，ChinaScope 的历史新闻是订阅数据，CSNCD 公开材料未发现可直接下载的全量原始正文。 [XL-Sum](https://huggingface.co/datasets/csebuetnlp/xlsum) · [ChinaScope 接入说明](https://aws.amazon.com/marketplace/pp/prodview-pvbx46lgomqc6) · [CSNCD 论文](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=4629877)
