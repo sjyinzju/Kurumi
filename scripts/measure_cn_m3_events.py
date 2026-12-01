@@ -7,7 +7,10 @@ from pathlib import Path
 
 import duckdb
 
+from kurumi.cn_m3_event_fusion import EVENT_FUSION_SELECTION
 from kurumi.cn_text_sources import file_hash, read_json, write_json
+
+SEMANTIC_SELECTIONS = {"cn-m3-joint-events.v2", EVENT_FUSION_SELECTION}
 
 
 def records(con, sql, args=()):
@@ -33,7 +36,7 @@ def text_uses(con, release, enhanced_catalog, frozen):
     """, [str(frozen / "train.parquet"), str(frozen / "validation.parquet")])
     if con.execute("SELECT count(*) FROM anchors").fetchone()[0] != 63_000:
         raise ValueError("The event audit needs the unchanged 63,000 frozen anchors")
-    enhanced = read_json(release / "manifest.json")["config"]["selection"] == "cn-m3-joint-events.v2"
+    enhanced = read_json(release / "manifest.json")["config"]["selection"] in SEMANTIC_SELECTIONS
     emitted = "c.semantic_keys" if enhanced else "d.evidence_keys"
     con.execute(f"""
         CREATE TEMP TABLE requested AS SELECT r.phase,r.sample_id,r.local_trade_date,r.kind,r.docref,d.scope,
@@ -69,7 +72,7 @@ def text_uses(con, release, enhanced_catalog, frozen):
 
 
 def candidate_funnel(con, release):
-    enhanced = read_json(release / "manifest.json")["config"]["selection"] == "cn-m3-joint-events.v2"
+    enhanced = read_json(release / "manifest.json")["config"]["selection"] in SEMANTIC_SELECTIONS
     eligible = "len(list_filter(usable_facts,v->v))" if enhanced else "len(input_parts)"
     con.execute(f"""
         CREATE TEMP TABLE eligible_docs AS SELECT doc_version_id,scope,kind,issuer_id,instrument_id,targets,

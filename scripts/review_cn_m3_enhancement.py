@@ -13,6 +13,7 @@ from measure_cn_text_update import novel_in_input
 from review_cn_m3_text import comparison_text, docs_for_ids
 from review_cn_text_update import as_text
 
+from kurumi.cn_m3_event_fusion import EVENT_FUSION_SELECTION, fuse_sections
 from kurumi.cn_m3_semantics import (
     eligible_language,
     event_identity,
@@ -103,10 +104,15 @@ def best_neighbours(anchor, sources, chosen, maximum=3):
             for selected_, all_numbers, share, text in candidates[:maximum]]
 
 
-def render_pairs(keys, documents):
+def render_pairs(keys, documents, *, fusion=False):
     groups = {"news": {}, "announcement": {}}
     for ref, i in keys:
         groups[documents[ref]["kind"]].setdefault(ref, []).append(i)
+    if fusion:
+        return fuse_sections(*(
+            tuple((documents[ref], sorted(positions)) for ref, positions in groups[mode].items())
+            for mode in ("news", "announcement")
+        ))
     return {label: tuple(render_evidence(documents[ref], sorted(positions)) for ref, positions in groups[mode].items())
             for label, mode in (("news", "news"), ("announcements", "announcement"))}
 
@@ -158,6 +164,7 @@ def verify_reference(previous, current, numeric, tokenizer, reference, output, d
     comparable = Counter()
     chosen_by_sample = {k: defaultdict(lambda: defaultdict(list)) for k in loaders}
     rendered_by_sample = {k: {} for k in loaders}
+    fusion_metrics = Counter()
     certified_origins = defaultdict(list)
     semantic_audit = defaultdict(Counter)
     difference = []
@@ -184,11 +191,26 @@ def verify_reference(previous, current, numeric, tokenizer, reference, output, d
                 rendered_by_sample[stage][sid] = "\n".join((*rendered["news"], *rendered["announcements"]))
                 aggregate[stage]["tokens"] += native(rendered) - base_size
                 for field, key in (("news", "news"), ("announcement", "announcements")):
-                    by_kind[stage][field]["native_tokens"] += native(empty | {key: rendered[key]}) - base_size
+                    standalone = loader.render_text(entry, doc_map, field)
+                    by_kind[stage][field]["native_tokens"] += native(standalone) - base_size
                 matches[stage] = []
                 seen = set()
                 per_kind = defaultdict(set)
-                for ref, i, d, phrase in selected(entry, doc_map):
+                selected_parts = list(selected(entry, doc_map))
+                if stage == "after" and loader.manifest["config"].get("selection") == EVENT_FUSION_SELECTION:
+                    plain = render_pairs(((ref, i) for ref, i, _, _ in selected_parts), doc_map)
+                    plain_cost = native(plain)
+                    fusion_metrics["same_refs_plain_native_tokens"] += plain_cost - base_size
+                    fusion_metrics["same_refs_fused_native_tokens"] += native(rendered) - base_size
+                    separate = sum(map(len, plain.values()))
+                    grouped = sum(map(len, rendered.values()))
+                    fusion_metrics["documents_coalesced"] += max(0, separate - grouped)
+                    fusion_metrics["samples_with_coalesced_documents"] += separate > grouped
+                    source_values = {value for _, _, _, phrase in selected_parts
+                                     for value in numeric_marks(phrase, normalize_precision=True)}
+                    rendered_values = set(numeric_marks(rendered_by_sample[stage][sid], normalize_precision=True))
+                    fusion_metrics["samples_with_missing_numeric_values"] += not source_values <= rendered_values
+                for ref, i, d, phrase in selected_parts:
                     mode = d["kind"]
                     if d["issuer_id"] == checked["issuer_id"]:
                         chosen_by_sample[stage][sid][mode].append(phrase)
@@ -221,11 +243,13 @@ def verify_reference(previous, current, numeric, tokenizer, reference, output, d
             keys = set(matches["after"]).intersection(matches["before"])
             comparable["matched_facts"] += len(keys)
             for stage, selected_parts in matches.items():
-                rerendered = render_pairs((pair for pair in selected_parts if pair in keys), docs[stage])
+                fusion = loaders[stage].manifest["config"].get("selection") == EVENT_FUSION_SELECTION
+                rerendered = render_pairs((pair for pair in selected_parts if pair in keys), docs[stage], fusion=fusion)
                 comparable["native_matched_fact_tokens_" + stage] += native(rerendered) - base_size
             comparable["replayed_baseline_facts"] += len(matches["before"])
             for stage in loaders:
-                rerendered = render_pairs(matches["before"], docs[stage])
+                fusion = loaders[stage].manifest["config"].get("selection") == EVENT_FUSION_SELECTION
+                rerendered = render_pairs(matches["before"], docs[stage], fusion=fusion)
                 comparable["native_replayed_fact_tokens_" + stage] += native(rerendered) - base_size
 
     for a in anchor_rows:
@@ -269,7 +293,8 @@ def verify_reference(previous, current, numeric, tokenizer, reference, output, d
     result = dict(fixed_pairs=200, fixed_full_pairs=200, fixed_unique_samples=len(ids),
                   manifest_sha256=file_hash(current / "manifest.json"), basis_sha256=file_hash(reference),
                   samples_preserve_structured_inputs=True, literal_and_supported_lower_bound=dict(semantic_audit),
-                  actual_input_density=aggregate, by_modality=by_kind, same_fact_native_comparison=comparable)
+                  actual_input_density=aggregate, by_modality=by_kind, same_fact_native_comparison=comparable,
+                  event_fusion=fusion_metrics)
     write_json(output, result)
     if diagnostics:
         write_json(diagnostics, difference)

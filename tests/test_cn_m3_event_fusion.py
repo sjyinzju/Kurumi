@@ -1,0 +1,80 @@
+from datetime import UTC, date, datetime
+
+from kurumi.cn_m3_event_fusion import compact_event_part, fuse_sections
+
+
+def evidence(ref, title, text, *, kind="news", year=2023, day=4, hour=2, issuer="issuer", update=False):
+    return ({
+        "doc_version_id": str(ref),
+        "scope": "company",
+        "issuer_id": issuer,
+        "instrument_id": "CN-" + issuer,
+        "kind": kind,
+        "is_update": update,
+        "title": title,
+        "input_heading": f"某公司 · {year}-01-{day:02}" if kind == "news" else title,
+        "published_local_day": date(year, 1, day),
+        "available_at": datetime(year, 1, day, hour, tzinfo=UTC),
+        "input_parts": [text],
+    }, (0,))
+
+
+def test_fuses_complementary_contract_facts_at_their_published_vintage():
+    news = [
+        evidence(1, "某公司签订设备采购合同", "某公司签订12亿元设备采购合同，预计两年内交付。"),
+        evidence(2, "某公司获得重大设备订单", "某公司获得重大设备订单，合同金额12亿元，约占上一年度营业收入的20%。",
+                 hour=3),
+    ]
+    filing = evidence(3, "有关设备采购合同交付与验收的公告",
+                      "上述合同尚需客户验收，收入确认将根据实际交付进度进行。",
+                      kind="announcement", hour=4)
+    before = fuse_sections(news, ())
+    after = fuse_sections(news, [filing])
+    assert len(after["news"]) == 1
+    assert not after["announcements"]
+    story = after["news"][0]
+    assert story.count("12亿元") == 1
+    assert "预计两年内交付" in story
+    assert "约占上年营收20%" in story
+    assert "客户验收" in story and "将按实际交付进度" in story
+    assert "客户验收" not in before["news"][0]
+    assert "客户验收" in fuse_sections((), [filing])["announcements"][0]
+
+
+def test_different_amounts_or_issuers_stay_separate():
+    left = evidence(1, "某公司签订设备采购合同", "某公司签订12亿元设备采购合同。")
+    right = evidence(2, "某公司签订设备采购合同", "某公司签订13亿元设备采购合同。")
+    unrelated = evidence(3, "某公司签订设备采购合同", "某公司签订12亿元设备采购合同。", issuer="second")
+    assert len(fuse_sections([left, right, unrelated], ())["news"]) == 3
+
+
+def test_update_and_forecast_keep_their_original_frames():
+    report = evidence(1, "某公司2022年第三季度报告", "归母净利润8亿元。", kind="announcement")
+    updated = evidence(2, "某公司2022年第三季度报告更正", "归母净利润由8亿元更正为7亿元。",
+                       kind="announcement", day=5, update=True)
+    forecast = evidence(3, "某公司2022年第三季度业绩预告", "预计归母净利润约8亿元。")
+    rendered = fuse_sections([forecast], [report, updated])
+    assert "预计归母" in rendered["news"][0]
+    assert len(rendered["announcements"]) == 2
+    assert "更正为7亿元" in rendered["announcements"][1]
+
+
+def test_independent_statistical_reporting_needs_the_same_metric_period_and_value():
+    def macro(ref, title, text):
+        row, positions = evidence(ref, title, text)
+        row.update(scope="macro", issuer_id=None, source_url=f"https://example.{ref}",
+                   topic="prices", targets=["CN"])
+        return row, positions
+
+    first = macro(1, "2023年1月物价", "国家统计局发布2023年1月居民消费价格同比上涨2.3%。")
+    second = macro(2, "2023年1月消费价格", "全国2023年1月居民消费价格同比上涨2.3%。食品价格同比上涨6%。")
+    different_month = macro(3, "2023年2月消费价格", "全国2023年2月居民消费价格同比上涨2.3%。")
+    result = fuse_sections([first, second, different_month], ())["news"]
+    assert len(result) == 2
+    assert "食品价格同比上涨6%" in result[0]
+    assert "2023年2月" in result[1]
+
+
+def test_financial_table_rewrite_preserves_sign_units_and_other_qualifiers():
+    text = "单位：元 币种：人民币\n营业收入|12,360.00|-392.1200|0.00%\n预计值需验收"
+    assert compact_event_part(text) == "单位：人民币元\n营业收入|12360|-392.12|0%\n预计值需验收"

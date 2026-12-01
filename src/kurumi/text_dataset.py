@@ -54,6 +54,8 @@ class NumericTextDataset:
         self.manifest = json.loads(self._manifest_path.read_text(encoding="utf-8"))
         self.text_version = self.manifest["text_version"]
         self._compact = self.manifest.get("format") == COMPACT_TEXT_FORMAT
+        from .cn_m3_event_fusion import EVENT_FUSION_SELECTION
+        self._event_fusion = self._compact and self.manifest["config"].get("selection") == EVENT_FUSION_SELECTION
         if self.manifest["config"]["industry_profile"] != self.numeric.industry_profile:
             raise ValueError("Numeric and text industry profiles differ. Rebuild affected text references.")
         if self.numeric.dataset_version == self.manifest["numeric_version"]:
@@ -128,6 +130,8 @@ class NumericTextDataset:
                 columns = tuple(k for k in columns if k != "input_text") + COMPACT_DOC_COLUMNS
                 if "semantic_keys" in self.documents.schema.names:
                     columns += ("semantic_keys", "usable_facts", "document_class")
+                if self._event_fusion:
+                    columns += ("title", "topic", "source_url", "is_update")
             for document in self.documents.to_table(columns=list(columns), filter=predicate).to_pylist():
                 ref = document["doc_version_id"]
                 if ref in active:
@@ -175,6 +179,8 @@ class NumericTextDataset:
         if condition not in ALL_CONDITIONS:
             raise ValueError(f"Unknown text condition {condition!r}")
         groups = {"news": (), "announcements": ()}
+        evidence = {"news": [], "announcement": []}
+        fusion = getattr(self, "_event_fusion", False)
         announcement_facts = set()
         for mode in ("announcement", "news"):
             if condition not in (mode, "both"):
@@ -203,8 +209,14 @@ class NumericTextDataset:
                 if mode == "news" and condition == "both":
                     parts = nonduplicate_news_parts(row, parts, announcement_facts)
                 if parts is not None:
-                    context.append(render_evidence(row, parts))
+                    if fusion:
+                        evidence[mode].append((row, parts))
+                    else:
+                        context.append(render_evidence(row, parts))
             groups["announcements" if mode == "announcement" else mode] = tuple(context)
+        if fusion:
+            from .cn_m3_event_fusion import fuse_sections
+            return fuse_sections(evidence["news"], evidence["announcement"])
         return groups
 
     def load_batch(self, sample_ids, *, condition):

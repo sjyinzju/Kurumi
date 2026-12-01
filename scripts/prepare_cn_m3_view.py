@@ -27,6 +27,7 @@ SEGMENTS = (("train", "fit", 60_000), ("validation", "confirm", 3_000))
 ORIGINAL_CAP = 5_200
 OVERLAY = pa.schema([
     ("sample_id", pa.string()), ("news", pa.string()), ("announcements", pa.string()), ("joint_news", pa.string()),
+    ("joint_announcements", pa.string()),
 ])
 TOKEN_TABLE = pa.schema([
     ("sample_id", pa.string()), ("split", pa.string()), ("G0", pa.int16()), ("GN", pa.int16()),
@@ -96,15 +97,17 @@ def freeze(numeric, text, m2, output, *, limit=None):
         for sid in ids:
             row = by_id[sid]
             news = dataset.render_text(row, documents, "news")["news"]
+            announcements = dataset.render_text(row, documents, "announcement")["announcements"]
             both = dataset.render_text(row, documents, "both")
             overlays.append({
                 "sample_id": sid,
                 "news": section_or_empty("news", news),
-                "announcements": section_or_empty("announcement", both["announcements"]),
+                "announcements": section_or_empty("announcement", announcements),
                 "joint_news": section_or_empty("news", both["news"]),
+                "joint_announcements": section_or_empty("announcement", both["announcements"]),
             })
             metrics["news"] += bool(news)
-            metrics["announcement"] += bool(both["announcements"])
+            metrics["announcement"] += bool(announcements)
             metrics["news_in_joint"] += bool(both["news"])
         out = folder / (part + "_text.parquet")
         pq.write_table(pa.Table.from_pylist(overlays, schema=OVERLAY), out, compression="zstd", compression_level=8)
@@ -129,7 +132,8 @@ def freeze(numeric, text, m2, output, *, limit=None):
 
 def append_sections(request, overlay, condition):
     names = {"none": (), "news": ("news",), "announcement": ("announcements",),
-             "both": ("joint_news", "announcements")}[condition]
+             "both": ("joint_news", "joint_announcements" if "joint_announcements" in overlay else "announcements")
+             }[condition]
     blocks = [overlay[name] for name in names if overlay[name]]
     if not blocks:
         return request
@@ -245,44 +249,72 @@ def audit(m2, pool, tokenizer, output):
         raise ValueError("M3 tokenizer or encoder differs from the frozen M2 data")
     path = output / "native_token_counts.parquet"
     temp = path.with_suffix(".tmp")
+    checkpoint_path = output / ".native-audit-checkpoint.sqlite"
+    signature = json.dumps([
+        native.encoder_revision, native.tokenizer_revision, frozen["numeric_manifest_sha256"],
+        file_hash(m2 / "manifest.json"), file_hash(pool / "manifest.json"), file_hash(Path(__file__)),
+        *[file_hash(output / f"{split}_text.parquet") for split, _, _ in SEGMENTS],
+    ])
     n = 0
-    with sqlite3.connect(base_db.as_uri() + "?mode=ro&immutable=1", uri=True) as cached, (
-        pq.ParquetWriter(temp, TOKEN_TABLE, compression="zstd")
-    ) as writer, cached_native_tokens(native, use_backend=True, fast_escape=True):
-        block = []
-        for split, row, overlay, base_request in frozen_inputs(m2, pool, output, frozen["numeric_manifest_sha256"]):
-            sid = row["id"]
-            segment, packed, labels, weight, day = cached.execute("""
-                SELECT r.segment, p.data, r.targets, r.weight, r.day FROM rows r JOIN plans p ON r.compact=p.key
-                WHERE r.id=?
-            """, (sid,)).fetchone()
-            base = checked_original_plan(native.encoder, base_request, sid, config["original_max_tokens"])
-            labels_expected = [y if y is not None else -1 for y in row["target_indices"]]
-            if (zlib.decompress(serialize(base)) != zlib.decompress(packed)
-                    or segment != row["segment"] or day != row["date"]
-                    or json.loads(labels) != labels_expected or weight != row["weight"]):
-                raise ValueError(f"Frozen V3 tokens, targets, weight or timestamp differ at {sid}")
-            measured = {"sample_id": sid, "split": split, "G0": base[0].length}
-            for group, condition in TRAIN_CONDITIONS.items():
-                if group == "G0":
+    checkpoint = sqlite3.connect(checkpoint_path)
+    cached = sqlite3.connect(base_db.as_uri() + "?mode=ro&immutable=1", uri=True)
+    try:
+        checkpoint.execute("CREATE TABLE IF NOT EXISTS source (signature TEXT PRIMARY KEY)")
+        previous = checkpoint.execute("SELECT signature FROM source").fetchone()
+        if previous and previous[0] != signature:
+            raise ValueError("The retained native audit depends on a different input or checking procedure")
+        checkpoint.execute("INSERT OR IGNORE INTO source VALUES (?)", (signature,))
+        checkpoint.execute("""CREATE TABLE IF NOT EXISTS lengths (
+            position INTEGER PRIMARY KEY, sample_id TEXT UNIQUE, split TEXT, G0 INT, GN INT, GA INT, GNA INT
+        )""")
+        retained = checkpoint.execute("SELECT count(*) FROM lengths").fetchone()[0]
+        checkpoint.commit()
+        with cached_native_tokens(native, use_backend=True, fast_escape=True):
+            for split, row, overlay, base_request in frozen_inputs(m2, pool, output, frozen["numeric_manifest_sha256"]):
+                n += 1
+                sid = row["id"]
+                if n <= retained:
+                    existing = checkpoint.execute("SELECT sample_id,split FROM lengths WHERE position=?", (n,)).fetchone()
+                    if existing != (sid, split):
+                        raise ValueError(f"The retained native audit order changed at {sid}")
                     continue
-                request = append_sections(base_request, overlay, condition)
-                step = (base[0] if request is base_request else
-                        checked_original_plan(native.encoder, request, sid, ORIGINAL_CAP)[0])
-                if not structural_match(base[0], step):
-                    raise ValueError(f"Text changed a Karpo branch, option, or Readout position at {sid} {group}")
-                measured[group] = step.length
-            n += 1
-            block.append(measured)
-            if len(block) == 512:
-                writer.write_table(pa.Table.from_pylist(block, TOKEN_TABLE))
-                block.clear()
-            if n % 2000 == 0:
-                print(f"{n:,} frozen originals, exact base and three native text conditions verified", flush=True)
-        if block:
-            writer.write_table(pa.Table.from_pylist(block, TOKEN_TABLE))
-    if n != sum(split["samples"] for split in frozen["counts"].values()):
-        raise ValueError("Native encoding omitted frozen samples")
+                segment, packed, labels, weight, day = cached.execute("""
+                    SELECT r.segment, p.data, r.targets, r.weight, r.day FROM rows r JOIN plans p ON r.compact=p.key
+                    WHERE r.id=?
+                """, (sid,)).fetchone()
+                base = checked_original_plan(native.encoder, base_request, sid, config["original_max_tokens"])
+                labels_expected = [y if y is not None else -1 for y in row["target_indices"]]
+                if (zlib.decompress(serialize(base)) != zlib.decompress(packed)
+                        or segment != row["segment"] or day != row["date"]
+                        or json.loads(labels) != labels_expected or weight != row["weight"]):
+                    raise ValueError(f"Frozen V3 tokens, targets, weight or timestamp differ at {sid}")
+                measured = [base[0].length]
+                for group, condition in TRAIN_CONDITIONS.items():
+                    if group == "G0":
+                        continue
+                    request = append_sections(base_request, overlay, condition)
+                    step = (base[0] if request is base_request else
+                            checked_original_plan(native.encoder, request, sid, ORIGINAL_CAP)[0])
+                    if not structural_match(base[0], step):
+                        raise ValueError(f"Text changed a Karpo branch, option, or Readout position at {sid} {group}")
+                    measured.append(step.length)
+                checkpoint.execute("INSERT INTO lengths VALUES (?,?,?,?,?,?,?)", (n, sid, split, *measured))
+                if n % 512 == 0:
+                    checkpoint.commit()
+                if n % 2000 == 0:
+                    print(f"{n:,} frozen originals, exact base and three native text conditions verified", flush=True)
+        checkpoint.commit()
+        if n != sum(split["samples"] for split in frozen["counts"].values()):
+            raise ValueError("Native encoding omitted frozen samples")
+        rows = checkpoint.execute("SELECT sample_id,split,G0,GN,GA,GNA FROM lengths ORDER BY position")
+        with pq.ParquetWriter(temp, TOKEN_TABLE, compression="zstd") as writer:
+            while batch := rows.fetchmany(512):
+                writer.write_table(pa.Table.from_pylist(
+                    [dict(zip(TOKEN_TABLE.names, values, strict=True)) for values in batch], TOKEN_TABLE
+                ))
+    finally:
+        cached.close()
+        checkpoint.close()
     temp.replace(path)
     outcome = {
         "sample_count": n, "m2_encoded_baseline_equal": True, "labels_masks_weight_equal": True,
@@ -291,6 +323,7 @@ def audit(m2, pool, tokenizer, output):
     }
     outcome["packing_by_condition"] = packing_counts(m2, config, path)
     write_json(output / "native_audit.json", outcome)
+    checkpoint_path.unlink()
     return outcome
 
 

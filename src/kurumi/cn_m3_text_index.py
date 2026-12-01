@@ -21,6 +21,13 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from .cn_m3_event_fusion import (
+    EVENT_FUSION_SELECTION,
+    compact_event_part,
+    compatible,
+    event_descriptor,
+    fuse_sections,
+)
 from .cn_m3_facts import FORMAT
 from .cn_news_relevance import SCOPE_ORDER
 from .cn_text_corpus import NativeBudget, reporting_period
@@ -45,6 +52,8 @@ SCOPE_BITS = {scope: 1 << i for i, scope in enumerate(SCOPE_ORDER)}
 RECURRING = {"national_output", "prices", "pmi", "employment", "external_trade", "national_credit"}
 ACCOUNTING_TABLE = re.compile(r"营业总?收入|归母净利润|股东的净利润|每股收益|经营活动现金流|非经常性损益|总资产")
 COLUMN_PERIOD = re.compile(r"上年同期|上年末|第一季度.*第四季度|本报告期|本期金额|报告期末|20\d{2}年")
+RELEVANT_DETAIL = re.compile(r"尚需|仍需|验收|收入确认|实际交付|重大不确定|业绩承诺|重大差异|"
+                             r"导致|主要原因|主要由于|不予核准|违约|前置条件|付款条件|预付款")
 ANNUAL = re.compile(r"^(?:(20\d{2})年(?:度)?[，, ]*)?(?:本公司|公司|本集团)?"
                     r"(?:实现|的)?(营业总?收入|营业收入|归属于(?:(?:上市公司|母公司)股东|母公司所有者)的净利润|"
                     r"经营活动产生的现金流量净额|资产总额|负债总额)(?:为|达|达到|共计)?[：: ]*"
@@ -395,6 +404,13 @@ class M3Selection:
 class EnhancedSelection(M3Selection):
     """Allocate one token budget over the eligible news and announcement facts."""
 
+    event_fusion = False
+
+    @lru_cache(maxsize=35_000)
+    def event_part_cost(self, text, original_cost):
+        compact = compact_event_part(text)
+        return original_cost if compact == text else self.budget.count(compact)
+
     @lru_cache(maxsize=5_000)
     def ranked(self, mode, references, snapshot_id=None, ordinal=None, preferred=()):
         candidates = []
@@ -415,13 +431,24 @@ class EnhancedSelection(M3Selection):
                 score = self.fact_rank(d, i, ordinal, latest)
                 if d["evidence_keys"][i] in prior:
                     score += 8 if mode == "announcement" else 6
+                    if self.event_fusion and mode == "announcement":
+                        score += 5
                 if mode == "announcement" and d["document_class"] == "periodic" and i in d["core_table"]:
                     score -= 2
                 if d["scope"] == "other":
                     score += 2
                 if d["scope"] in ("industry", "market") and ordinal is not None:
                     score += 1
+                if self.event_fusion and d["kind"] == "announcement" and RELEVANT_DETAIL.search(d["input_parts"][i]):
+                    score += 4
                 cost = d["fact_tokens"][i] + 2
+                if self.event_fusion:
+                    cost = self.event_part_cost(d["input_parts"][i], d["fact_tokens"][i]) + 2
+                    score -= max(0, cost - 75) / 65
+                    if mode == "announcement" and d["same_fact_as_v9"][i]:
+                        score += 3
+                    if mode == "announcement" and i in d["core_table"]:
+                        score += 3
                 score -= max(0, cost - 115) / 95
                 if score >= 9:
                     candidates.append((score, ref, i, cost, d["event_keys"][i], d["semantic_keys"][i], d["scope"]))
@@ -451,9 +478,13 @@ class EnhancedSelection(M3Selection):
     def section(self, mode, references, parts):
         if not references:
             return 0
-        return self.budget.count(section_text(mode, [
-            render_evidence(self.docs[ref], positions) for ref, positions in zip(references, parts, strict=True)
-        ]))
+        evidence = tuple((self.docs[ref], positions) for ref, positions in zip(references, parts, strict=True))
+        if self.event_fusion:
+            groups = fuse_sections(evidence, ()) if mode == "news" else fuse_sections((), evidence)
+            blocks = groups["news" if mode == "news" else "announcements"]
+        else:
+            blocks = [render_evidence(d, positions) for d, positions in evidence]
+        return self.budget.count(section_text(mode, blocks))
 
     @staticmethod
     def result_parts(positions):
@@ -481,6 +512,10 @@ class EnhancedSelection(M3Selection):
             news and news[0][0] >= 30 and news[0][3] > 220
         ):
             target += 110
+        limit = ENHANCED_JOINT_CAP
+        if self.event_fusion and (previous_budget := sample.get("previous_budget")):
+            limit = min(limit, previous_budget)
+            target = limit
         positions = {"announcement": {}, "news": {}}
         estimate = {"announcement": 8, "news": 8}
         seen = set()
@@ -505,6 +540,8 @@ class EnhancedSelection(M3Selection):
             if history and importance < 9.5 and not allow_larger:
                 return
             allowed = min(ENHANCED_JOINT_CAP - 16, target + 100) if importance >= 23 else target
+            if self.event_fusion:
+                allowed = min(limit, allowed) + 35
             if sum(estimate.values()) + provisional > allowed and not allow_larger:
                 return
             positions[mode].setdefault(ref, []).append(i)
@@ -535,16 +572,52 @@ class EnhancedSelection(M3Selection):
             add(candidate, allow_larger=True)
             if positions["announcement"]:
                 break
+        if self.event_fusion:
+            # Put the strongest eligible fact for each absent scope into competition before
+            # spending the remaining tokens on a second or subsequent fact about the same topic.
+            for scope in ("market", "other", "industry", "macro"):
+                if not scope_uses[scope]:
+                    anchor = next((x for x in news if x[-1] == scope and x[0] >= 10), None)
+                    if anchor:
+                        add(anchor)
+            company_anchors = [self.docs[ref] for ref in positions["news"] if self.docs[ref]["scope"] == "company"]
+            for candidate in ann[:28] if company_anchors else ():
+                _, ref, i, cost, _, key, _ = candidate
+                doc = self.docs[ref]
+                if (key not in seen and cost <= 180 and RELEVANT_DETAIL.search(doc["input_parts"][i])
+                        and any(compatible((n, event_descriptor(n)), (doc, event_descriptor(doc)))
+                                for n in company_anchors)):
+                    before = len(history)
+                    add(candidate)
+                    if len(history) != before:
+                        break
         for candidate in merge(news, ann, reverse=True):
             add(candidate)
             if sum(estimate.values()) >= target + 70:
                 break
+        filled = False
         while True:
             nrefs, nparts = self.result_parts(positions["news"])
             arefs, aparts = self.result_parts(positions["announcement"])
             ntokens = self.section("news", nrefs, nparts)
             atokens = self.section("announcement", arefs, aparts)
-            if max(ntokens, atokens) <= BUDGET and ntokens + atokens <= ENHANCED_JOINT_CAP:
+            if max(ntokens, atokens) <= BUDGET and ntokens + atokens <= limit:
+                spare = limit - ntokens - atokens
+                if self.event_fusion and not filled and spare >= 20:
+                    filled = True
+                    tokens = {"news": ntokens, "announcement": atokens}
+                    before = len(history)
+                    for candidate in merge(news, ann, reverse=True):
+                        score, ref, _, cost, _, key, _ = candidate
+                        document = self.docs[ref]
+                        mode = document["kind"]
+                        extra = cost if ref in positions[mode] else cost + document["heading_tokens"] + 2
+                        if key not in seen and score >= 12 and extra <= min(spare, BUDGET - tokens[mode]):
+                            add(candidate, allow_larger=True)
+                            if len(history) != before:
+                                break
+                    if before != len(history):
+                        continue
                 return self.index_row(sample, nrefs, nparts, ntokens, sum(map(len, nparts)),
                                       arefs, aparts, atokens, sum(map(len, aparts)))
             mode, ref, i = history.pop()
@@ -562,7 +635,7 @@ def compact_paths(root, year):
 
 
 def year_job(task):
-    numeric, catalog, output, tokenizer, legacy, year, months, anchors = task
+    numeric, catalog, output, tokenizer, legacy, year, months, anchors, event_fusion = task
     con = duckdb.connect(config={"threads": "2", "memory_limit": "1GB", "temp_directory": str(output / ".spill" / str(year))})
     fact_paths = [p for p in compact_paths(catalog, year) if p.is_file()]
     if not fact_paths:
@@ -573,7 +646,8 @@ def year_job(task):
     dependency = hashlib.sha256(json.dumps([
         file_hash(Path(__file__)), file_hash(Path(__file__).with_name("text_input.py")),
         file_hash(numeric / "manifest.json"), file_hash(legacy / "manifest.json"), *[file_hash(p) for p in fact_paths],
-        file_hash(anchors) if anchors else None,
+        file_hash(anchors) if anchors else None, event_fusion,
+        file_hash(Path(__file__).with_name("cn_m3_event_fusion.py")) if event_fusion else None,
     ]).encode()).hexdigest()
     remaining = []
     for month in months:
@@ -631,12 +705,17 @@ def year_job(task):
     }
     cls = EnhancedSelection if enhanced else M3Selection
     selector = cls(EvidenceTimeline(documents), NativeBudget(tokenizer), snapshots, old_keys)
+    if event_fusion:
+        if not enhanced:
+            raise ValueError("Event fusion requires the semantic evidence catalog")
+        selector.event_fusion = True
     for first in dates:
         month = first.strftime("%Y-%m")
         old_part = legacy / "sample_text_index" / f"month={month}" / "part.parquet"
         con.read_parquet(str(old_part)).project(
             "sample_id,news_refs AS previous_news,announcement_refs AS previous_announcements,"
-            "news_parts AS previous_news_parts,announcement_parts AS previous_ann_parts"
+            "news_parts AS previous_news_parts,announcement_parts AS previous_ann_parts,"
+            "news_tokens+announcement_tokens AS previous_budget"
         ).create_view("previous_context", replace=True)
         directory = output / "sample_text_index" / f"month={month}"
         directory.mkdir(parents=True, exist_ok=True)
@@ -647,7 +726,7 @@ def year_job(task):
             SELECT n.*,coalesce(p.previous_news,[]) AS previous_news,
                    coalesce(p.previous_announcements,[]) AS previous_announcements,
                    coalesce(p.previous_news_parts,[]) AS previous_news_parts,
-                   coalesce(p.previous_ann_parts,[]) AS previous_ann_parts
+                   coalesce(p.previous_ann_parts,[]) AS previous_ann_parts, p.previous_budget
             FROM sample_projection n LEFT JOIN previous_context p USING(sample_id)
             WHERE local_trade_date >= ? AND local_trade_date < DATE_TRUNC('month', ?::DATE + INTERVAL 1 MONTH)
             ORDER BY local_trade_date, sample_id
@@ -669,13 +748,14 @@ def year_job(task):
     con.close()
 
 
-def build_index(numeric, catalog, tokenizer, legacy, output, months, workers, *, anchors=None):
+def build_index(numeric, catalog, tokenizer, legacy, output, months, workers, *, anchors=None, event_fusion=False):
     output.mkdir(parents=True, exist_ok=True)
     calendar = defaultdict(list)
     for month in sorted(set(months)):
         calendar[int(month[:4])].append(month)
     task_list = [
-        (numeric, catalog, output, tokenizer, legacy, year, use, anchors) for year, use in sorted(calendar.items())
+        (numeric, catalog, output, tokenizer, legacy, year, use, anchors, event_fusion)
+        for year, use in sorted(calendar.items())
     ]
     with ProcessPoolExecutor(max_workers=workers) as pool:
         for result in as_completed([pool.submit(year_job, item) for item in task_list]):
@@ -683,7 +763,7 @@ def build_index(numeric, catalog, tokenizer, legacy, output, months, workers, *,
     return sorted((output / "sample_text_index").glob("month=*/part.parquet"))
 
 
-def release_manifest(numeric, documents, output, tokenizer, index_paths, legacy):
+def release_manifest(numeric, documents, output, tokenizer, index_paths, legacy, *, event_fusion=False):
     old = read_json(legacy / "manifest.json")
     num_sha = file_hash(numeric / "manifest.json")
     if num_sha != old["numeric_manifest_sha256"]:
@@ -706,7 +786,8 @@ def release_manifest(numeric, documents, output, tokenizer, index_paths, legacy)
         config=dict(industry_profile="strict", tokenizer=NativeBudget(tokenizer).revision,
                     encoder=KARPO_CODE_REVISION, modality_caps=CAPS if not enhanced else
                     {mode: BUDGET for mode in CAPS}, joint_text_cap=ENHANCED_JOINT_CAP if enhanced else JOINT_CAP,
-                    selection="cn-m3-joint-events.v2" if enhanced else "cn-m3-shared-evidence.v1"),
+                    selection=EVENT_FUSION_SELECTION if event_fusion else
+                    "cn-m3-joint-events.v2" if enhanced else "cn-m3-shared-evidence.v1"),
         max_native_tokens_per_modality=BUDGET, train_text_condition=TRAIN_CONDITIONS,
         inference_text_condition="both", files=files,
     )
@@ -721,6 +802,7 @@ def main():
     parser.add_argument("--months", nargs="+")
     parser.add_argument("--pilot-anchors", type=Path)
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--event-fusion", action="store_true")
     args = parser.parse_args()
     if args.months is None and args.pilot_anchors is None:
         checked_anchor(args.numeric)
@@ -728,8 +810,9 @@ def main():
                              for month in range(1, (7 if year == 2026 else 13))]
     documents = args.output / "documents"
     index = build_index(args.numeric, documents, args.tokenizer, args.legacy, args.output, months, args.workers,
-                        anchors=args.pilot_anchors)
-    release_manifest(args.numeric, documents, args.output, args.tokenizer, index, args.legacy)
+                        anchors=args.pilot_anchors, event_fusion=args.event_fusion)
+    release_manifest(args.numeric, documents, args.output, args.tokenizer, index, args.legacy,
+                     event_fusion=args.event_fusion)
 
 
 if __name__ == "__main__":

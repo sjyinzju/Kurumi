@@ -6,6 +6,7 @@ from pathlib import Path
 import duckdb
 from prepare_cn_m3_view import m2_runtime
 
+from kurumi.cn_m3_event_fusion import EVENT_FUSION_SELECTION
 from kurumi.cn_text_sources import file_hash, read_json, write_json
 from kurumi.karpo_numeric import KarpoNumericEncoder
 from kurumi.text_dataset import NumericTextDataset
@@ -23,6 +24,7 @@ def check(numeric, text, tokenizer, m2, *, publisher_readback=False):
         raise ValueError("Expected the installed compact M3 data")
     loader = NumericTextDataset(numeric, text, _publisher_readback=publisher_readback)
     native = KarpoNumericEncoder.from_checkpoint(tokenizer)
+    fusion = manifest["config"].get("selection") == EVENT_FUSION_SELECTION
     con = duckdb.connect(config={"threads": "2", "memory_limit": "1GB"})
     anchors = con.execute("""
         SELECT sample_id, split FROM read_parquet(?)
@@ -39,9 +41,13 @@ def check(numeric, text, tokenizer, m2, *, publisher_readback=False):
         for group in groups:
             batch = loader.load_research_batch([sample_id], group=group, phase=phase)
             modalities = batch.model_input[0]["Xstate"]["Xtext"]
-            if (bool(modalities["news"]), bool(modalities["announcements"])) != (
-                group in ("GN", "GNA"), group in ("GA", "GNA")
-            ):
+            expected_announcements = group in ("GA", "GNA")
+            actual_announcements = bool(modalities["announcements"])
+            if fusion and group == "GNA" and not actual_announcements:
+                # A complete joint event may render the filing with its original news evidence.
+                standalone = loader.load_model_inputs([sample_id], condition="announcement")
+                actual_announcements = bool(standalone[0]["Xstate"]["Xtext"]["announcements"])
+            if (bool(modalities["news"]), actual_announcements) != (group in ("GN", "GNA"), expected_announcements):
                 raise ValueError(f"Group passed wrong text for {sample_id}")
             plan = loader.plan_batch(native, batch)[0][0]
             context.append({"sample_id": sample_id, "split": phase, "group": group, "tokens": plan.length})

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import duckdb
 
+from kurumi.cn_m3_event_fusion import EVENT_FUSION_SELECTION
 from kurumi.cn_m3_text_index import CAPS, ENHANCED_JOINT_CAP, JOINT_CAP, RECURRING, SCOPE_BITS
 from kurumi.cn_text_index import checked_anchor
 from kurumi.cn_text_sources import file_hash, read_json, write_json
@@ -248,7 +249,7 @@ def verify(numeric, text, view, scratch, *, pilot=False):
                     [str(view / "train.parquet"), str(view / "validation.parquet")])
     else:
         con.execute("CREATE TEMP TABLE frozen_samples (sample_id VARCHAR,phase VARCHAR)")
-    enhanced = start["config"].get("selection") == "cn-m3-joint-events.v2"
+    enhanced = start["config"].get("selection") in {"cn-m3-joint-events.v2", EVENT_FUSION_SELECTION}
     check_docs(con, enhanced)
     con.execute("CREATE TEMP TABLE chosen_news_docs (docref VARCHAR, provider VARCHAR)")
     overall = defaultdict(Counter)
