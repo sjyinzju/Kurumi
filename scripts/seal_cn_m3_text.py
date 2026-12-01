@@ -9,7 +9,7 @@ from pathlib import Path
 import duckdb
 import pyarrow.parquet as pq
 
-from kurumi.cn_m3_event_fusion import EVENT_FUSION_SELECTION
+from kurumi.cn_m3_event_fusion import EVENT_FUSION_SELECTIONS
 from kurumi.cn_m3_facts import compact_fact
 from kurumi.cn_m3_semantics import compact_language, numeric_marks
 from kurumi.cn_text_facts import normal_literal
@@ -137,11 +137,11 @@ def verify_evidence(candidate, legacy, coverage, semantic, native, migration):
         raise ValueError("The bundled trainer view did not pass its audit")
     if storage["untransferred_attributed_facts"]:
         raise ValueError("Previously attributed useful facts are missing from the shared M3 library")
-    if m["config"].get("selection") == EVENT_FUSION_SELECTION and (
+    if m["config"].get("selection") in EVENT_FUSION_SELECTIONS and (
         review["event_fusion"].get("samples_with_missing_numeric_values") != 0
     ):
         raise ValueError("The fixed event-fusion replay did not preserve all selected numerical values")
-    if m["config"].get("selection") == EVENT_FUSION_SELECTION:
+    if m["config"].get("selection") in EVENT_FUSION_SELECTIONS:
         fusion = read_json(candidate / "event_fusion_audit.json")
         capacity = fusion["native_capacity"]
         if (fusion["candidate"] != digest or sum(row["originals"] for row in capacity) != 63_000
@@ -165,7 +165,7 @@ def seal(candidate, legacy, coverage, semantic, native, migration):
     if identity.is_file():
         files[identity.name] = {"sha256": file_hash(identity), "bytes": identity.stat().st_size}
     selection = manifest["config"].get("selection")
-    measured_events = selection in {"cn-m3-joint-events.v2", EVENT_FUSION_SELECTION}
+    measured_events = selection in {"cn-m3-joint-events.v2", *EVENT_FUSION_SELECTIONS}
     if measured_events:
         for name in ("event_metrics.json", "supervised_slices.parquet", "source_contribution.json"):
             path = candidate / name
@@ -183,7 +183,7 @@ def seal(candidate, legacy, coverage, semantic, native, migration):
         events = read_json(candidate / "event_metrics.json")
         if events["manifest_sha256"] != digest or events["version"] != manifest["text_version"]:
             raise ValueError("Event audit does not match the selected text")
-    if selection == EVENT_FUSION_SELECTION:
+    if selection in EVENT_FUSION_SELECTIONS:
         for name in ("acquisition.json", "event_fusion_audit.json"):
             path = candidate / name
             files[name] = {"sha256": file_hash(path), "bytes": path.stat().st_size}
@@ -200,7 +200,7 @@ def seal(candidate, legacy, coverage, semantic, native, migration):
         native_frozen={"train_samples": 60_000, "validation_samples": 3_000, "m2_matched": True,
                        "training_view": "training/frozen.json", "native_gna": "training/GNA.sqlite"},
     )
-    if selection == EVENT_FUSION_SELECTION:
+    if selection in EVENT_FUSION_SELECTIONS:
         populations = dict(census["supervised_split"]) | {
             "frozen_" + k: v for k, v in census["frozen"].items()
         }

@@ -6,7 +6,7 @@ from pathlib import Path
 import duckdb
 from prepare_cn_m3_view import m2_runtime
 
-from kurumi.cn_m3_event_fusion import EVENT_FUSION_SELECTION
+from kurumi.cn_m3_event_fusion import EVENT_FUSION_SELECTIONS
 from kurumi.cn_text_sources import file_hash, read_json, write_json
 from kurumi.karpo_numeric import KarpoNumericEncoder
 from kurumi.text_dataset import NumericTextDataset
@@ -24,7 +24,7 @@ def check(numeric, text, tokenizer, m2, *, publisher_readback=False):
         raise ValueError("Expected the installed compact M3 data")
     loader = NumericTextDataset(numeric, text, _publisher_readback=publisher_readback)
     native = KarpoNumericEncoder.from_checkpoint(tokenizer)
-    fusion = manifest["config"].get("selection") == EVENT_FUSION_SELECTION
+    fusion = manifest["config"].get("selection") in EVENT_FUSION_SELECTIONS
     con = duckdb.connect(config={"threads": "2", "memory_limit": "1GB"})
     anchors = con.execute("""
         SELECT sample_id, split FROM read_parquet(?)

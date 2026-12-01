@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pyarrow.dataset as ds
 
+from .cn_m3_industry import OBSERVED_INDUSTRY_COLUMN, observed_industry_file
 from .numeric_loader import LoadedBatch, NumericDataset
 from .text_input import (
     ALL_CONDITIONS,
@@ -54,8 +55,15 @@ class NumericTextDataset:
         self.manifest = json.loads(self._manifest_path.read_text(encoding="utf-8"))
         self.text_version = self.manifest["text_version"]
         self._compact = self.manifest.get("format") == COMPACT_TEXT_FORMAT
-        from .cn_m3_event_fusion import EVENT_FUSION_SELECTION
-        self._event_fusion = self._compact and self.manifest["config"].get("selection") == EVENT_FUSION_SELECTION
+        from .cn_m3_event_fusion import (
+            DATED_EVENT_FUSION_SELECTION,
+            EVENT_FUSION_SELECTIONS,
+            RETAIN_V1_COLUMN,
+        )
+        selection = self.manifest["config"].get("selection")
+        self._event_fusion = self._compact and selection in EVENT_FUSION_SELECTIONS
+        self._cross_day_fusion = self._compact and selection == DATED_EVENT_FUSION_SELECTION
+        self._observed_industries = observed_industry_file(self.directory, self.manifest) if self._compact else None
         if self.manifest["config"]["industry_profile"] != self.numeric.industry_profile:
             raise ValueError("Numeric and text industry profiles differ. Rebuild affected text references.")
         if self.numeric.dataset_version == self.manifest["numeric_version"]:
@@ -67,7 +75,11 @@ class NumericTextDataset:
         self.migration = migration
         self.index = ds.dataset(self.directory / "sample_text_index", format="parquet", partitioning="hive")
         self.documents = ds.dataset(self.directory / "documents", format="parquet", partitioning="hive")
+        self._prior_rendering = self._cross_day_fusion and RETAIN_V1_COLUMN in self.index.schema.names
         self._has_excerpts = all(k in self.index.schema.names for k in PART_COLUMNS)
+        if self._observed_industries and (not self._observed_industries.is_file() or
+                                          OBSERVED_INDUSTRY_COLUMN not in self.index.schema.names):
+            raise ValueError("Dated industry membership is missing from the compact release")
         self._check_revision()
         self.document_cache = OrderedDict()
         if document_cache < 0:
@@ -103,6 +115,11 @@ class NumericTextDataset:
                 columns.remove("selection_hash")
             if self._has_excerpts:
                 columns.extend(PART_COLUMNS)
+            if self._observed_industries:
+                columns.append(OBSERVED_INDUSTRY_COLUMN)
+            if self._prior_rendering:
+                from .cn_m3_event_fusion import RETAIN_V1_COLUMN
+                columns.append(RETAIN_V1_COLUMN)
             for row in self.index.to_table(columns=columns, filter=predicate).to_pylist():
                 key = row["sample_id"]
                 if key in rows or row.get("text_version", self.text_version) != self.text_version:
@@ -132,6 +149,8 @@ class NumericTextDataset:
                     columns += ("semantic_keys", "usable_facts", "document_class")
                 if self._event_fusion:
                     columns += ("title", "topic", "source_url", "is_update")
+                if self._cross_day_fusion:
+                    columns += ("provider",)
             for document in self.documents.to_table(columns=list(columns), filter=predicate).to_pylist():
                 ref = document["doc_version_id"]
                 if ref in active:
@@ -215,8 +234,9 @@ class NumericTextDataset:
                         context.append(render_evidence(row, parts))
             groups["announcements" if mode == "announcement" else mode] = tuple(context)
         if fusion:
-            from .cn_m3_event_fusion import fuse_sections
-            return fuse_sections(evidence["news"], evidence["announcement"])
+            from .cn_m3_event_fusion import RETAIN_V1_COLUMN, fuse_sections
+            return fuse_sections(evidence["news"], evidence["announcement"],
+                                 cross_day=getattr(self, "_cross_day_fusion", False) and not entry.get(RETAIN_V1_COLUMN))
         return groups
 
     def load_batch(self, sample_ids, *, condition):

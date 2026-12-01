@@ -1,186 +1,48 @@
-# Kurumi M3 新闻补采与事件融合
+# Kurumi M3 批量新闻补采与事件融合
 
-正式版本 **cn-m3-040fe59fe93b004f7333c03f**。文本索引覆盖 2015 年 1 月至 2026 年 6 月的 **11,618,610** 个时点，监督母集 10,360,981 条。共享库有 649,780 个证据版本和 11,476,594 个事实槽。正式目录含 GNA SQLite 共 **2.73 GB**。 [正式清单](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/manifest.json)
-其中共享事实表 1.14 GB，时点索引 0.70 GB，冻结训练目录 0.89 GB。
+正式版本 **cn-m3-f9a684d923f123d5c7aba8b9**。索引覆盖 2015 年 1 月至 2026 年 6 月的 **11,618,610** 个时点，其中 10,360,981 个监督样本。共享库包含 **654,593** 个证据版本及 **11,481,436** 个事实槽。完整包 **2.73 GB**，其中共享文本 1.14 GB、时点索引 0.70 GB、冻结训练目录 0.89 GB。 [正式清单](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/manifest.json)
 
-## 已核验补采
+## 批量来源与核验
 
-补采回执封存后开始事件级处理。CnOpenData 财经网站新闻 API 覆盖本轮 577 个自然日，返回 489,509 条，其中 331,708 条包含正文并通过下载阶段的基础时间检查。323,456 条正文通过日期、文章编号与正文质量复核。最早返回正文的日期为 2025-09-02，API 带正文的增量进入测试期。两份本地压缩包的 10 张表有 15,398 条原始记录，其中 15,181 条通过基础检查。北京商报 1,859 条与原版目录匹配。财政部同期档案另核验了 380 篇原文。 [CnOpenData 接口](https://www.cnopendata.com/api-store/financial-website-news) · [财政部关税政策](https://gss.mof.gov.cn/gzdt/zhengcefabu/)
+- 国家统计局核验了 227 篇带原始公开时分的报告，入库 **0** 条具体行业事实。按正式表格抽取产量、营收、利润、房地产及出厂价格。直连期间有 38 篇工业报告、107 篇价格报告要求额外网页验证，其候选未计入已核验材料。 [国家统计局发布目录](https://www.stats.gov.cn/sj/zxfb/)
+- 证监会历史分类共读取 29 期原始附件，25 期通过公开日和文件日期核验。通过当时证券代码及发行人印证，冻结训练可复核的行业归属由 32,035 增至 49,011 条，即 53.39% → 81.69%。实际选入行业新闻的覆盖见下表。 [证监会分类发布目录](https://www.csrc.gov.cn/csrc/c100103/common_list.shtml)
+- 中国新闻网和公司原发档核验了 19 篇公司新闻、23 个事实槽。美国 Federal Register、欧盟官方公报、商务部、印度尼西亚及巴拿马公共档案新增 134 个外部事件证据版本及 159 个事实槽。两条巴拿马公告在原刊页面核验日期和事实，本机直连返回 403，回执缺少本地 PDF 原件散列。 [商务部公告](https://www.mofcom.gov.cn/zfxxgk/fdzdgknr/ztfl/blgg/art/2023/art_9068a63888cf412aa7b0c6a88c2b12b0.html) · [Federal Register API](https://www.federalregister.gov/reader-aids/developer-resources/rest-api) · [欧盟公开数据接口](https://op.europa.eu/en/web/eu-vocabularies/cellar)
+- XL-Sum 简体中文档实际读取 46,702 篇。包内缺发布日期，三条独立回源抽查未填补冻结公司样本空缺。CSMAR 使用现有授权查询返回 -2501，ChinaScope 的历史新闻是订阅数据，CSNCD 公开材料未发现可直接下载的全量原始正文。 [XL-Sum](https://huggingface.co/datasets/csebuetnlp/xlsum) · [ChinaScope 接入说明](https://aws.amazon.com/marketplace/pp/prodview-pvbx46lgomqc6) · [CSNCD 论文](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=4629877)
 
-以 AStock、CMIN-CN、FinNLP、JEVM-News 和 FinCorpus 定位原发稿及原始公告。AStock 追溯的早期原发稿增加 11 篇，CMIN-CN 补回 7 篇。CMIN-CN 原标签发现三处时点冲突，其中两条按实际 2021 年公开日入候选。JEVM-News 的增量落在测试期，FinCorpus 缺逐篇公开时间字段，CSNCD 的授权全文尚不可获取。各源的访问与原发复核汇总随正式目录保存。 [AStock](https://github.com/JinanZou/Astock) · [CMIN-CN](https://github.com/BigRoddy/CMIN-Dataset/tree/main/CMIN-CN) · [FinNLP](https://github.com/AI4Finance-Foundation/FinNLP) · [JEVM-News](https://huggingface.co/datasets/TriadParty/jevm-news) · [FinCorpus](https://huggingface.co/datasets/Duxiaoman-DI/FinCorpus) · [CSNCD 论文](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=4629877)
-
-本轮新增 43,483 个新闻证据版本以及 4 个公告证据版本。其中 11,177 个版本实际入模，涉及 1,346,445 条监督样本，其中冻结训练 3,525 条、验证 80 条。新增选入 12,170 项去重事实，11,172 个原库未见事件。 [补采回执](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/acquisition.json) · [新增来源贡献](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/source_contribution.json)
-
-| 证据来源 | 类型 | 范围 | 新版本 | 合格事实槽 | 实际选入版本 |
-| --- | --- | --- | --- | --- | --- |
-| CnOpenData-EM-API | news | company | 29,572 | 48,856 | 7,714 |
-| CnOpenData-EM-API | news | industry | 6,401 | 7,714 | 2,189 |
-| CnOpenData-EM-API | news | macro | 3,435 | 6,904 | 209 |
-| CnOpenData-JRJ | news | company | 744 | 1,560 | 262 |
-| CnOpenData-EM | news | company | 708 | 1,156 | 109 |
-| CnOpenData-STCN | news | company | 518 | 1,048 | 51 |
-| CnOpenData-EM-API | news | other | 419 | 502 | 197 |
-| CnOpenData-EM-API | news | market | 225 | 277 | 53 |
-| CnOpenData-ECONREF | news | company | 178 | 411 | 5 |
-| CnOpenData-CNSTOCK | news | company | 157 | 251 | 6 |
-| CnOpenData-TENCENT | news | company | 146 | 366 | 48 |
-| CnOpenData-BBT | news | company | 100 | 269 | 29 |
-| CnOpenData-STCN | news | industry | 99 | 133 | 28 |
-| CnOpenData-EM | news | industry | 85 | 102 | 47 |
-| CnOpenData-JRJ | news | industry | 76 | 90 | 51 |
-| CnOpenData-IFENG | news | company | 72 | 220 | 18 |
-| CnOpenData-GW | news | company | 65 | 100 | 8 |
-| CnOpenData-ECONREF | news | industry | 50 | 65 | 14 |
-| CnOpenData-EM | news | market | 37 | 60 | 8 |
-| MOF-trade | news | macro | 34 | 39 | 2 |
-| CnOpenData-STCN | news | macro | 28 | 33 | 7 |
-| CnOpenData-GW | news | industry | 23 | 33 | 5 |
-| CnOpenData-EM | news | macro | 22 | 84 | 5 |
-| CnOpenData-STCN | news | market | 20 | 22 | 8 |
-| CnOpenData-JRJ | news | market | 19 | 27 | 3 |
-| CnOpenData-ZQRB | news | company | 19 | 53 | 4 |
-| CnOpenData-ECONREF | news | macro | 18 | 20 | 5 |
-| CnOpenData-BBT | news | industry | 16 | 18 | 14 |
-| CnOpenData-JRJ | news | macro | 16 | 20 | 5 |
-| CnOpenData-TENCENT | news | industry | 16 | 21 | 8 |
-| CnOpenData-CNSTOCK | news | industry | 15 | 16 | 2 |
-| MOF-trade | news | other | 13 | 30 | 13 |
-| CnOpenData-BBT | news | macro | 12 | 14 | 7 |
-| CnOpenData-CNSTOCK | news | macro | 10 | 12 | 3 |
-| CnOpenData-IFENG | news | industry | 10 | 11 | 6 |
-| CnOpenData-GW | news | macro | 9 | 16 | 0 |
-| CATL-news | news | company | 8 | 12 | 0 |
-| CLS-original | news | company | 6 | 9 | 0 |
-| CnOpenData-GW | news | market | 6 | 6 | 2 |
-| CnOpenData-IFENG | news | macro | 6 | 6 | 1 |
-| CnOpenData-STCN | news | other | 6 | 8 | 3 |
-| CS-original | news | company | 5 | 7 | 3 |
-| CnOpenData-TENCENT | news | macro | 5 | 8 | 0 |
-| CnOpenData-ZQRB | news | industry | 5 | 7 | 1 |
-| MOF-trade | news | industry | 5 | 6 | 3 |
-| CnOpenData-ECONREF | news | other | 4 | 7 | 4 |
-| CnOpenData-IFENG | news | market | 4 | 4 | 0 |
-| CNINFO | announcement | company | 3 | 5 | 0 |
-| ZTE-news | news | company | 3 | 6 | 1 |
-| CS-paper | news | company | 2 | 3 | 1 |
-| CnOpenData-BBT | news | other | 2 | 2 | 2 |
-| CnOpenData-EM | news | other | 2 | 2 | 2 |
-| CnOpenData-JRJ | news | other | 2 | 2 | 2 |
-| CnOpenData-TENCENT | news | market | 2 | 3 | 1 |
-| SZSE-disclosure | announcement | company | 1 | 2 | 0 |
-| ASX-Prospect | news | company | 1 | 2 | 1 |
-| BMW-news | news | company | 1 | 2 | 0 |
-| BeijingNews | news | company | 1 | 2 | 1 |
-| CQN-original | news | company | 1 | 2 | 1 |
-| CSCEC-news | news | company | 1 | 2 | 0 |
-| CTG-procurement | news | company | 1 | 2 | 0 |
-| CnOpenData-CNSTOCK | news | market | 1 | 2 | 1 |
-| CnOpenData-IFENG | news | other | 1 | 1 | 1 |
-| CnOpenData-ZQRB | news | macro | 1 | 1 | 0 |
-| CnOpenData-ZQRB | news | market | 1 | 1 | 0 |
-| Fuyao-news | news | company | 1 | 2 | 0 |
-| Goertek-news | news | company | 1 | 2 | 0 |
-| HyperStrong-news | news | company | 1 | 2 | 0 |
-| Jiemian-original | news | company | 1 | 1 | 1 |
-| LONGi-news | news | company | 1 | 2 | 0 |
-| NMPA-news | news | company | 1 | 1 | 0 |
-| SAIC-news | news | company | 1 | 2 | 0 |
-| STCN-original | news | company | 1 | 2 | 0 |
-| Sany-news | news | company | 1 | 2 | 0 |
-| Sina-Finance-Institute-original | news | company | 1 | 1 | 1 |
-| Sina-Langtou-original | news | company | 1 | 1 | 0 |
-| Sina-original | news | company | 1 | 1 | 1 |
-| Xinhua-original | news | company | 1 | 2 | 0 |
+新增证据中 **1,810** 个版本实际选入，涉及 154,279 条监督样本和 1,308 条冻结训练样本。选中 1,811 项新来源去重事实，其中 1,810 个事件键此前未在共享库出现。 [补采回执](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/acquisition.json) · [新增来源实际贡献](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/source_contribution.json)
 
 ## 实际入模覆盖
 
-| 样本 | 分母 | 公司 | 行业 | 市场 | 宏观 | 其他 | 公告 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 监督母集 | 10,360,981 | 12.07% → 12.36% | 30.86% → 42.85% | 51.72% → 84.60% | 92.95% → 99.98% | 0.26% → 3.63% | 98.44% → 98.44% |
-| 训练 | 7,209,690 | 12.48% → 12.52% | 22.92% → 29.94% | 52.76% → 81.38% | 93.36% → 99.98% | 0.24% → 2.52% | 98.11% → 98.11% |
-| 验证 | 608,311 | 11.99% → 12.00% | 51.57% → 64.26% | 65.79% → 93.92% | 87.78% → 99.97% | 0.25% → 1.41% | 98.78% → 98.78% |
-| 校准 | 651,003 | 13.25% → 13.27% | 45.79% → 65.63% | 41.89% → 91.10% | 94.85% → 99.97% | 0.12% → 1.43% | 99.14% → 99.14% |
-| 测试 | 1,891,977 | 10.15% → 11.56% | 49.30% → 77.30% | 46.59% → 91.63% | 92.41% → 99.98% | 0.41% → 9.33% | 99.37% → 99.37% |
-| 冻结训练 | 60,000 | 12.63% → 12.69% | 22.16% → 28.75% | 54.74% → 81.61% | 93.61% → 99.97% | 0.23% → 2.42% | 95.86% → 95.86% |
-| 冻结验证 | 3,000 | 11.40% → 11.40% | 51.57% → 63.60% | 66.07% → 93.87% | 88.83% → 99.90% | 0.37% → 1.37% | 99.00% → 99.00% |
+覆盖以联合输入实际保留的证据计数。表内有变化的格子按旧版与新版显示。
 
-| 样本 | 分母 | 任一新闻 | 原 7 日公司新闻 | 任一新闻或公告 | 新闻侧只有宏观 | 至少两类新闻 |
-| --- | --- | --- | --- | --- | --- | --- |
-| 监督母集 | 10,360,981 | 100.00% → 100.00% | 5.30% → 5.48% | 100.00% → 100.00% | 29.01% → 9.70% | 67.46% → 90.30% |
-| 训练 | 7,209,690 | 100.00% → 100.00% | 5.38% → 5.39% | 100.00% → 100.00% | 32.25% → 12.92% | 64.30% → 87.08% |
-| 验证 | 608,311 | 100.00% → 100.00% | 5.81% → 5.81% | 100.00% → 100.00% | 12.81% → 2.37% | 82.80% → 97.63% |
-| 校准 | 651,003 | 100.00% → 100.00% | 6.49% → 6.49% | 100.00% → 100.00% | 26.65% → 2.26% | 69.82% → 97.74% |
-| 测试 | 1,891,977 | 100.00% → 100.00% | 4.44% → 5.38% | 100.00% → 100.00% | 22.64% → 2.35% | 73.80% → 97.65% |
-| 冻结训练 | 60,000 | 100.00% → 100.00% | 5.80% → 5.82% | 100.00% → 100.00% | 31.29% → 12.94% | 65.41% → 87.06% |
-| 冻结验证 | 3,000 | 100.00% → 100.00% | 5.63% → 5.63% | 100.00% → 100.00% | 13.33% → 2.17% | 82.80% → 97.83% |
+| 分区 | 样本 | 公司 | 行业 | 市场 | 宏观 | 其他 | 公告 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 冻结训练 | 60,000 | 12.68% → 12.73% | 28.75% → 30.89% | 81.61% | 99.97% | 2.42% → 2.54% | 95.86% |
+| 冻结验证 | 3,000 | 11.40% → 11.47% | 63.60% | 93.87% | 99.90% | 1.37% | 99.00% |
+| 监督训练 | 7,209,690 | 12.52% → 12.55% | 29.94% → 32.05% | 81.38% | 99.98% | 2.52% → 2.60% | 98.11% |
+| 监督验证 | 608,311 | 12.00% → 12.08% | 64.26% → 64.34% | 93.92% | 99.97% | 1.41% → 1.42% | 98.78% |
+| 监督校准 | 651,003 | 13.27% → 13.35% | 65.63% → 65.65% | 91.10% | 99.97% | 1.43% | 99.14% |
+| 监督测试 | 1,891,977 | 11.56% → 11.93% | 77.30% → 77.45% | 91.63% | 99.98% | 9.33% → 9.34% | 99.37% |
+| 监督合计 | 10,360,981 | 12.36% → 12.46% | 42.85% → 44.35% | 84.60% | 99.98% | 3.63% → 3.69% | 98.44% |
 
-冻结训练行业的严格历史归属为 32,035 / 60,000，依当前规则行业新闻的上限为 53.39%。公司和其他新闻的缺口主要集中在训练期。市场和宏观超过 80%，公司、行业及其他仍低于目标。 [按监督分区、年份、历史行业和证券](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/supervised_slices.parquet) · [逐月覆盖](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/coverage.json)
+冻结训练的绝对覆盖量
 
-各单元为事实引用份额 / 逐条事实原生 token 份额。联合事件共享的标题和上下文开销计入下面的完整原生序列。
+| 分区 | 样本 | 公司 | 行业 | 市场 | 宏观 | 其他 | 公告 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 新版 | 60,000 | 7,638 | 18,537 | 48,964 | 59,980 | 1,524 | 57,518 |
 
-| 样本 | 事实引用 | 公司 | 行业 | 市场 | 宏观 | 其他 | 公告 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 监督母集 | 140,772,174 | 2.22% / 1.84% | 5.29% / 4.46% | 8.19% / 8.16% | 17.23% / 12.16% | 0.27% / 0.26% | 66.79% / 73.11% |
-| 训练 | 98,249,891 | 2.25% / 1.91% | 3.69% / 3.15% | 8.12% / 8.32% | 17.83% / 12.54% | 0.19% / 0.20% | 67.91% / 73.88% |
-| 验证 | 8,380,070 | 2.25% / 1.88% | 8.83% / 7.64% | 9.57% / 8.76% | 18.30% / 12.46% | 0.11% / 0.13% | 60.95% / 69.12% |
-| 校准 | 9,017,340 | 2.49% / 1.93% | 8.06% / 6.56% | 7.63% / 8.14% | 14.96% / 10.49% | 0.10% / 0.12% | 66.76% / 72.77% |
-| 测试 | 25,124,873 | 1.98% / 1.55% | 9.40% / 7.63% | 8.20% / 7.39% | 15.33% / 11.27% | 0.71% / 0.59% | 64.38% / 71.58% |
-| 冻结训练 | 812,158 | 2.37% / 2.02% | 3.54% / 3.04% | 8.51% / 8.78% | 18.67% / 13.25% | 0.18% / 0.20% | 66.74% / 72.72% |
-| 冻结验证 | 42,005 | 2.05% / 1.86% | 8.80% / 7.80% | 9.42% / 8.80% | 18.25% / 12.71% | 0.10% / 0.14% | 61.38% / 68.69% |
+冻结训练任一新闻 100.00%。公告达到 95% 目标。市场和宏观超过 80%，公司、行业及其他新闻仍低于 80%。 [覆盖、时间与分区校验](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/coverage.json) · [按证券、历史行业和年份分层](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/supervised_slices.parquet)
 
-## 事件细节与固定事实
+现有语料在时点、主体与有效窗校验后，冻结训练的候选覆盖上限为公司 13.32%、行业 37.82%、其他 4.27%。 [候选与入模统计](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/event_metrics.json)
 
-| 样本 | 独立新闻事件 | 新闻事件均值 | 全部事实均值 | 新闻事件数量分位 | 事实数量分位 | 新闻事件引用 | 高频引用占比 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 冻结训练 | 18,924 → 19,311 | 3.89 → 4.12 | 13.07 → 13.54 | 1 / 4 / 7 / 8 / 10 / 14 | 2 / 14 / 17 / 18 / 21 / 29 | 247,432 | 63.12% → 63.74% |
-| 冻结验证 | 1,444 → 1,467 | 4.69 → 4.93 | 13.68 → 14.00 | 1 / 5 / 8 / 9 / 11 / 12 | 6 / 14 / 17 / 19 / 21 / 28 | 14,792 | 47.05% → 45.44% |
+## 事件细节、保留率与原生预算
 
-数量分位为最小值、P50、P90、P95、P99 和最大值。高频指至少进入 100 条同分区样本。冻结训练有 19,311 个实际入模新闻事件，共享事实库有 332,575 个新闻事件键。 [事件类型、来源与重复分布](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/event_metrics.json)
+- 同一 198 条固定样本的每千原生文本 token 含独立事实 **13.74 → 13.89**（增幅 1.03%）。独立事实 3,045 → 3,055，新增文本成本 221,538 → 220,006 token。固定旧版事实重放的原生文本压缩 0.83%。 [固定审阅](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/quality.json)
+- 固定 308 项关键事实按同一自动口径核实 222 → 222 项。加上两版实际输入均重现的 6 个既有人工核验项，下限 228 → 228 项，保留率持平。
+- 比对 63,000 个冻结输入时，两版发现同一组 31 条样本存在旧公告表格数字粘连。全库按两种异常格式定位 139 个事实段，复查 110 份原件，其中 91 段在原件列界中得到恢复，48 段仍缺可确认列界。恢复结果在审阅回执中，正式输入仍使用本轮已核验预算的原选段。 [表格原件与模型审阅](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/quality.json)
+- 冻结训练有 372 条样本融合两个或以上原始证据段，其中 6 条确认跨新闻与公告。在两版都选入的 352,103 个事件引用中，293 个增加细节种类，14 个减少。 [事件审计](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/event_fusion_audit.json)
+- Karpo 原生逐条核对 63,000 个冻结输入，联合输入超旧版预算 **0** 项，G0 结构化长度变化 **0** 项。训练 GNA 共 234,745,595 token、30,433 包，packing 利用率 94.16%。样本、标签和掩码、分支、Readout 与权重保持原始 M2 V3 契约。本轮 CPU 验证，GPU 训练 0 次。 [原生审计](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/training/native_audit.json)
 
-| 冻结训练 | 有候选样本 | 实际入模样本 | 候选事实机会 | 选入事实引用 | 事实年龄（日） | 事件年龄（日） |
-| --- | --- | --- | --- | --- | --- | --- |
-| 公司 | 7,983 | 7,611 | 32,010 | 19,225 | 7 / 21 / 26 / 41 | 7 / 21 / 25 / 40 |
-| 行业 | 17,606 | 17,249 | 78,668 | 28,745 | 5 / 10 / 11 / 15 | 5 / 10 / 11 / 16 |
-| 市场 | 51,485 | 48,964 | 532,616 | 69,113 | 7 / 16 / 18 / 20 | 7 / 17 / 18 / 20 |
-| 宏观 | 60,000 | 59,980 | 1,810,260 | 151,597 | 6 / 19 / 23 / 29 | 6 / 18 / 22 / 29 |
-| 其他 | 2,050 | 1,454 | 5,016 | 1,482 | 4 / 8 / 9 / 11 | 4 / 8 / 9 / 11 |
+## 发布与清理
 
-年龄以 P50、P90、P95、P99 表示。候选含合格的时点版本，选文按篇内有效事实、样本相关性和输入预算核对。
-
-冻结训练的事实引用由 784,421 增至 812,158。354 条样本实际合并多份同事件证据，其中受控对照确认 5 条发生跨新闻与公告融合。本版从同日发布的强匹配来源建立事件段，修订件按自身时点显示。对两版都入模的 318,146 个事件引用，金额、相对规模、时间、条件、原因、修订和预测七类细节共由 565,710 增至 573,187。全部事件引用含新增覆盖，平均细节类型由 1.767 变为 1.742。 [事件细节审计](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/event_fusion_audit.json)
-
-198 条固定样本的新增文本原生 token 为 225,351 → 221,538。独立事实由 2,980 增至 3,045，每千原生 token 的事实由 13.22 增至 13.74。按原版相同事实回放，原生文本压缩 3.84%。固定 308 项按相同自动口径，两版分别核验 222 和 222 项。在两版实际模型输入复核同样的 6 个人工等价回执后，核实下限同为 228/308。此前报告的 250 项还使用了当时可用的原件回溯。固定关键事实复核未见提升。 [固定事实与原生压缩审计](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/quality.json)
-
-| 固定样本输入 | 原生 token | 独立事实 | 事实/千 token | 事件/千 token | 结构化之外候选 |
-| --- | --- | --- | --- | --- | --- |
-| 新闻 | 86,072 → 95,824 | 1,112 → 1,212 | 12.92 → 12.65 | 8.67 → 8.87 | 787 → 886 |
-| 公告 | 139,279 → 125,714 | 1,868 → 1,833 | 13.41 → 14.58 | 3.40 → 3.75 | 919 → 909 |
-
-固定样本的联合密度和公告单路密度上升。新闻单路实际选入的独立事实增加，每千 token 的事实略少。
-
-冻结训练按同经济内容键核对重复引用，并按事实资格核对无效引用。新闻重复 0 → 0，无效 0 → 0。 公告重复 0 → 0，无效 0 → 0。
-
-- 亿利洁能旧版分开呈现媒体报道和次日补充公告。新版将同日媒体与原公告放进同一事件段，载明已买入 14,690,364 股、均价 5.42 元、买入后持股 60.03%，并注明 6–7 亿元计划总额含已增持股份。次日补充公告沿用自己的公开时点。 [同期报道](https://epaper.cs.com.cn/zgzqb/html/2016-02/02/nw.D110000zgzqb_20160202_9-A07.htm) · [原公告](https://static.cninfo.com.cn/finalpage/2016-02-02/1201959270.PDF) · [补充公告](https://static.cninfo.com.cn/finalpage/2016-02-03/1201962069.PDF)
-- 融捷股份旧版分列媒体摘要和一季报表格。新版以同一事件段保留本期及同比字段，还纳入上游材料涨价和锂盐项目 3 月达到设计产能的公告依据。报告原表的精确金额和单位随表保留。 [同期报道](https://paper.cnstock.com/html/2022-04/26/content_1599261.htm) · [一季报](https://static.cninfo.com.cn/finalpage/2022-04-26/1213102912.PDF)
-- 普门科技一季报的旧版表头分列币种和单位，新版合为人民币元，并压缩数字排版。两版均能按原表列序读出当期营业收入 164,431,677.50 元、上年同期 122,215,772.88 元、同比增长 34.54%。 [一季报](https://static.cninfo.com.cn/finalpage/2021-04-17/1209711166.PDF)
-
-## 原生训练入口与时点
-
-逐条核验 **11,618,610** 行的发行人、证券、历史行业、事件版本、有效窗口和预测截点。63,000 条冻结视图的结构化 token、1/5/20 日目标、掩码、采样权重及分支和 Readout 均经过原生对照。训练 GNA 为 235,294,549 token、30,562 包。逐样本原生长度比对中，63,000 条联合输入均处于原版长度以内。按 M2 原计划的相同吞吐估算，GNA 单遍约 23.27 小时。每组主验证均采用联合输入。冻结训练新闻和公告单路平均分别增加 381.1 和 675.5 token。原生核验与打包在 CPU 运行，本轮 GPU 训练次数为 0。 [覆盖与时点证明](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/coverage.json) · [实际原生审计](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/training/native_audit.json)
-
-| 研究组 | 样本 | 全长 / 文本均值 | 完整长度 P50/P90/P95/P99/最大 | 原生 token | 8192 包 | 利用率 | 比前版 | 估计小时/遍 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 训练 G0 | 60,000 | 2865.0 / 0.0 | 2,863 / 2,993 / 3,013 / 3,044 / 3,110 | 171,897,552 | 30,000 | 69.95% | +0.00% | 17.00 |
-| 训练 GN | 60,000 | 3246.1 / 381.1 | 3,228 / 3,539 / 3,641 / 3,804 / 4,056 | 194,766,202 | 30,000 | 79.25% | +0.64% | 19.26 |
-| 训练 GA | 60,000 | 3540.4 / 675.5 | 3,587 / 3,805 / 3,852 / 3,920 / 4,044 | 212,425,962 | 30,000 | 86.44% | -1.27% | 21.01 |
-| 训练 GNA | 60,000 | 3921.6 / 1056.6 | 3,925 / 4,131 / 4,176 / 4,244 / 4,358 | 235,294,549 | 30,562 | 93.98% | -0.63% | 23.27 |
-| 验证 G0 | 3,000 | 4048.4 / 1112.2 | 4,057 / 4,187 / 4,213 / 4,255 / 4,301 | 12,145,245 | 1,627 | 91.12% | -0.48% | — |
-| 验证 GN | 3,000 | 4048.4 / 1112.2 | 4,057 / 4,187 / 4,213 / 4,255 / 4,301 | 12,145,245 | 1,627 | 91.12% | -0.48% | — |
-| 验证 GA | 3,000 | 4048.4 / 1112.2 | 4,057 / 4,187 / 4,213 / 4,255 / 4,301 | 12,145,245 | 1,627 | 91.12% | -0.48% | — |
-| 验证 GNA | 3,000 | 4048.4 / 1112.2 | 4,057 / 4,187 / 4,213 / 4,255 / 4,301 | 12,145,245 | 1,627 | 91.12% | -0.48% | — |
-
-## 存储与清理
-
-正式目录仅保留当前发行版。C 盘本工作树清理 14 个 Python 缓存文件，文件内容共 437,507 字节。共享证据和受许可的正文材料按来源使用范围留在本机。 [当前数据契约](kurumi_text_dataset_contract.md)
-
-原位替换通过读回后移除上一版和本轮工作副本。E 盘可用空间较发布前净增 **5.44 GB**，其中移除本轮工作副本时实测增加 2.76 GB。
+正式包已通过四个监督分区和 GNA SQLite 读取。仓库保留采集、检验和重建代码以及汇总统计。[正式训练视图](E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770/training/frozen.json) · [覆盖统计](cn_text_current_stats.json)

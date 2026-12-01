@@ -13,7 +13,12 @@ from measure_cn_text_update import novel_in_input
 from review_cn_m3_text import comparison_text, docs_for_ids
 from review_cn_text_update import as_text
 
-from kurumi.cn_m3_event_fusion import EVENT_FUSION_SELECTION, fuse_sections
+from kurumi.cn_m3_event_fusion import (
+    DATED_EVENT_FUSION_SELECTION,
+    EVENT_FUSION_SELECTIONS,
+    RETAIN_V1_COLUMN,
+    fuse_sections,
+)
 from kurumi.cn_m3_semantics import (
     eligible_language,
     event_identity,
@@ -104,7 +109,7 @@ def best_neighbours(anchor, sources, chosen, maximum=3):
             for selected_, all_numbers, share, text in candidates[:maximum]]
 
 
-def render_pairs(keys, documents, *, fusion=False):
+def render_pairs(keys, documents, *, fusion=False, cross_day=False):
     groups = {"news": {}, "announcement": {}}
     for ref, i in keys:
         groups[documents[ref]["kind"]].setdefault(ref, []).append(i)
@@ -112,7 +117,7 @@ def render_pairs(keys, documents, *, fusion=False):
         return fuse_sections(*(
             tuple((documents[ref], sorted(positions)) for ref, positions in groups[mode].items())
             for mode in ("news", "announcement")
-        ))
+        ), cross_day=cross_day)
     return {label: tuple(render_evidence(documents[ref], sorted(positions)) for ref, positions in groups[mode].items())
             for label, mode in (("news", "news"), ("announcements", "announcement"))}
 
@@ -197,7 +202,7 @@ def verify_reference(previous, current, numeric, tokenizer, reference, output, d
                 seen = set()
                 per_kind = defaultdict(set)
                 selected_parts = list(selected(entry, doc_map))
-                if stage == "after" and loader.manifest["config"].get("selection") == EVENT_FUSION_SELECTION:
+                if stage == "after" and loader.manifest["config"].get("selection") in EVENT_FUSION_SELECTIONS:
                     plain = render_pairs(((ref, i) for ref, i, _, _ in selected_parts), doc_map)
                     plain_cost = native(plain)
                     fusion_metrics["same_refs_plain_native_tokens"] += plain_cost - base_size
@@ -243,13 +248,19 @@ def verify_reference(previous, current, numeric, tokenizer, reference, output, d
             keys = set(matches["after"]).intersection(matches["before"])
             comparable["matched_facts"] += len(keys)
             for stage, selected_parts in matches.items():
-                fusion = loaders[stage].manifest["config"].get("selection") == EVENT_FUSION_SELECTION
-                rerendered = render_pairs((pair for pair in selected_parts if pair in keys), docs[stage], fusion=fusion)
+                selection = loaders[stage].manifest["config"].get("selection")
+                rerendered = render_pairs((pair for pair in selected_parts if pair in keys), docs[stage],
+                                          fusion=selection in EVENT_FUSION_SELECTIONS,
+                                          cross_day=selection == DATED_EVENT_FUSION_SELECTION
+                                          and not entries[stage][sid].get(RETAIN_V1_COLUMN))
                 comparable["native_matched_fact_tokens_" + stage] += native(rerendered) - base_size
             comparable["replayed_baseline_facts"] += len(matches["before"])
             for stage in loaders:
-                fusion = loaders[stage].manifest["config"].get("selection") == EVENT_FUSION_SELECTION
-                rerendered = render_pairs(matches["before"], docs[stage], fusion=fusion)
+                selection = loaders[stage].manifest["config"].get("selection")
+                rerendered = render_pairs(matches["before"], docs[stage],
+                                          fusion=selection in EVENT_FUSION_SELECTIONS,
+                                          cross_day=selection == DATED_EVENT_FUSION_SELECTION
+                                          and not entries[stage][sid].get(RETAIN_V1_COLUMN))
                 comparable["native_replayed_fact_tokens_" + stage] += native(rerendered) - base_size
 
     for a in anchor_rows:

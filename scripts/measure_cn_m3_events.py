@@ -7,10 +7,11 @@ from pathlib import Path
 
 import duckdb
 
-from kurumi.cn_m3_event_fusion import EVENT_FUSION_SELECTION
+from kurumi.cn_m3_event_fusion import EVENT_FUSION_SELECTIONS
+from kurumi.cn_m3_industry import OBSERVED_INDUSTRY_COLUMN
 from kurumi.cn_text_sources import file_hash, read_json, write_json
 
-SEMANTIC_SELECTIONS = {"cn-m3-joint-events.v2", EVENT_FUSION_SELECTION}
+SEMANTIC_SELECTIONS = {"cn-m3-joint-events.v2", *EVENT_FUSION_SELECTIONS}
 
 
 def records(con, sql, args=()):
@@ -72,7 +73,8 @@ def text_uses(con, release, enhanced_catalog, frozen):
 
 
 def candidate_funnel(con, release):
-    enhanced = read_json(release / "manifest.json")["config"]["selection"] in SEMANTIC_SELECTIONS
+    config = read_json(release / "manifest.json")["config"]
+    enhanced = config["selection"] in SEMANTIC_SELECTIONS
     eligible = "len(list_filter(usable_facts,v->v))" if enhanced else "len(input_parts)"
     con.execute(f"""
         CREATE TEMP TABLE eligible_docs AS SELECT doc_version_id,scope,kind,issuer_id,instrument_id,targets,
@@ -93,9 +95,10 @@ def candidate_funnel(con, release):
     """
     con.execute(base.format(table="company_candidates",
                 relation="eligible_docs d ON d.scope='company' AND d.issuer_id=x.issuer_id AND d.instrument_id=x.instrument_id"))
-    con.execute(base.format(table="context_candidates", relation="""
+    added_industry = f"OR d.target=x.{OBSERVED_INDUSTRY_COLUMN}" if config.get("observed_industry") else ""
+    con.execute(base.format(table="context_candidates", relation=f"""
         (SELECT *, unnest(targets) AS target FROM eligible_docs WHERE scope<>'company') d
-        ON d.target=x.industry_key OR d.target='CN'
+        ON d.target=x.industry_key OR d.target='CN' {added_industry}
     """))
     return records(con, """
         WITH all_refs AS (SELECT * FROM company_candidates UNION ALL SELECT * FROM context_candidates),

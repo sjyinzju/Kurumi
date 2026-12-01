@@ -45,12 +45,13 @@ def compact_evidence_applicable(document, anchor):
     if document["scope"] not in {"industry", "market", "macro", "other"}:
         return False
     targets = document["targets"]
+    sector_match = any(anchor.get(key) in targets for key in ("industry_key", "observed_industry_key")
+                       if anchor.get(key) is not None)
     if document["scope"] == "industry":
-        return anchor["industry_key"] is not None and anchor["industry_key"] in targets and "CN" not in targets
+        return sector_match and "CN" not in targets
     if document["scope"] in {"market", "macro"}:
         return targets == ["CN"] and anchor["instrument_id"].startswith("CN-")
-    return ((anchor["instrument_id"].startswith("CN-") and "CN" in targets)
-            or (anchor["industry_key"] is not None and anchor["industry_key"] in targets))
+    return sector_match or (anchor["instrument_id"].startswith("CN-") and "CN" in targets)
 
 
 def fact_positions(document, parts=()):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from datetime import timedelta
 from decimal import Decimal
 from functools import lru_cache
 
@@ -12,6 +13,9 @@ from .cn_text_corpus import reporting_period
 from .text_input import render_evidence
 
 EVENT_FUSION_SELECTION = "cn-m3-event-fusion.v1"
+DATED_EVENT_FUSION_SELECTION = "cn-m3-event-fusion.v2"
+EVENT_FUSION_SELECTIONS = frozenset((EVENT_FUSION_SELECTION, DATED_EVENT_FUSION_SELECTION))
+RETAIN_V1_COLUMN = "retain_v1_rendering"
 _CONTRACT = re.compile(r"(?:合同|订单)")
 _AWARD = re.compile(r"(?:签订|签署|订立|获得|获签|斩获|中标)")
 _REVISION_OR_INTENT = re.compile(r"修订|修正|更正|撤回|解除|终止|取消|未签|不签|拟签|意向|补充协议|框架协议")
@@ -33,6 +37,7 @@ _OBSERVATION = re.compile(r"居民消费价格|工业生产者(?:出厂|购进)�
                           r"城镇调查失业率|规模以上工业增加值|社会消费品零售总额|社会融资规模|"
                           r"国民生产总值|居民人均可支配收入|国内生产总值|进出口总值|货物贸易")
 _ACTION_CLAIM = re.compile(r"签订|签署|中标|投产|终止|并购|减持|增持|支付|关税|修订|正式施行|净利润|营业收入")
+_EVENT_DAY = re.compile(r"(?<!\d)(?:20\d{2}年)?\d{1,2}月\d{1,2}日")
 _EPISODE_SPLIT = re.compile(r"[。；！？\n]+")
 _UNCERTAIN_AMOUNT = re.compile(r"美元|欧元|港元|日元|约|预计|拟|上限|最高|至\d|不超过|不少于|不低于")
 _BOILERPLATE = re.compile(r"^(?:根据双方(?:签署|签订)的合同约定|按双方合同约定)[，,]?")
@@ -53,21 +58,55 @@ _SAFE_PHRASES = {
     "单位：元 币种：人民币": "单位：人民币元", "单位：元币种：人民币": "单位：人民币元",
 }
 _SAFE_PHRASE = re.compile("|".join(re.escape(phrase) for phrase in _SAFE_PHRASES))
+_DATED_EQUIVALENTS = {
+    "公司在报告期内": "公司报告期内",
+    "本报告期内": "本报告期",
+    "截至本报告期末": "截至报告期末",
+    "较上年同期增减": "同比增减",
+    "比上年同期增减": "同比增减",
+    "较去年同期增长了": "同比增长",
+    "较去年同期下降了": "同比下降",
+    "同比增长了": "同比增长",
+    "同比下降了": "同比下降",
+    "较上年同期相比": "同比",
+    "发布的数据显示，": "发布数据：",
+    "公布的数据显示，": "公布数据：",
+}
+_DATED_PHRASE = re.compile("|".join(re.escape(phrase) for phrase in _DATED_EQUIVALENTS))
+_TABLE_LABELS = {
+    "单位：元 币种：人民币 审计类型：未经审计": "单位：人民币元，未经审计",
+    "单位：元 币种:人民币 审计类型：未经审计": "单位：人民币元，未经审计",
+    "本报告期末|上年末|较上年末增减": "本期末|上年末|增减",
+    "本报告期|上年同期|同比增减": "本期|上年同期|同比",
+    "本报告期|上年同期|同比增减|变动原因": "本期|上年同期|同比|变动原因",
+    "项目|本期发生额|上期发生额": "发生额|本期|上期",
+    "项目|本期金额|上期金额": "金额|本期|上期",
+    "年初至报告期末|上年初至上年报告期末|比上年同期增减（%）": "年初至期末|上年同期|同比（%）",
+    "本报告期末|上年末\n增减": "本期末|上年末|增减",
+}
+_TABLE_HEADER = re.compile("^(" + "|".join(map(re.escape, _TABLE_LABELS)) + ")$", re.M)
+_COMPLETE_SENTENCE = re.compile(r"(?<=[。！？])")
+_RELATIVE_REFERENCE = re.compile(r"昨[日天]|今[日天]|日前|先前|此前|次日|同日|报告期|本[年月期周]|"
+                                 r"去[年月]|上[年月周]|下[年月周]|当日|同期|当期|近日|本次|此次")
 
 
 @lru_cache(maxsize=55_000)
-def compact_event_part(text):
+def compact_event_part(text, *, dated=False):
     if "|" in text:
         text = _GROUPED_DIGITS.sub("", text)
         text = _TABLE_VALUE_PRECISION.sub(lambda m: m[1] or m[2], text)
+        if dated:
+            text = _TABLE_HEADER.sub(lambda m: _TABLE_LABELS[m[0]], text)
+    if dated:
+        text = _DATED_PHRASE.sub(lambda m: _DATED_EQUIVALENTS[m[0]], text)
     return _SAFE_PHRASE.sub(lambda m: _SAFE_PHRASES[m[0]], text)
 
 
-def event_parts(document, parts):
+def event_parts(document, parts, *, dated=False):
     rendered = []
     table = {}
     for part in parts:
-        compact = compact_event_part(part)
+        compact = compact_event_part(part, dated=dated)
         lines = compact.split("\n")
         if "|" in compact and document.get("document_class") == "periodic":
             first = next((i for i, line in enumerate(lines) if _TABLE_ROW.match(line)), 0)
@@ -81,15 +120,25 @@ def event_parts(document, parts):
     return reduce_repeated_context(document, rendered)
 
 
-def render_event_evidence(document, positions):
+def render_event_evidence(document, positions, *, dated=False):
     if not positions:
         return render_evidence(document, positions)
-    parts = event_parts(document, selected_text(document, positions))
+    parts = event_parts(document, selected_text(document, positions), dated=dated)
     heading = document["input_heading"]
     if document["scope"] == "company" and document["kind"] == "news":
         name, delimiter, posted = heading.partition(" · ")
         if delimiter and parts[0].startswith(name) and len(name) >= 3:
             heading = posted
+    elif dated:
+        title, separator, posted = heading.rpartition(" · ")
+        if separator and len(title) >= 10 and any(
+            part == title or (part.startswith(title) and part[len(title)] in "，。；：,:;\n") for part in parts
+        ):
+            heading = posted
+        elif document["scope"] == "industry" and document.get("provider") == "NBS-industry-original":
+            sector, _, publisher = title.partition(" · ")
+            if sector and publisher == "国家统计局" and any(sector in part for part in parts):
+                heading = publisher + separator + posted
     return heading + "\n" + "\n".join(parts)
 
 
@@ -154,23 +203,27 @@ def recorded_anchors(title, topic, parts):
     # Identical material claims can identify an event even when headlines use different names.
     claims = set()
     rules = set(_NAMED_RULE.findall(title))
-    observations = set()
+    observations, dated_claims = set(), set()
     for part in parts:
         for unit in _EPISODE_SPLIT.split(part):
             if not 20 <= len(unit) <= 210:
                 continue
             if _ACTION_CLAIM.search(unit) and numeric_marks(unit):
-                claims.add(financial_normal_form(unit))
+                claim = financial_normal_form(unit)
+                claims.add(claim)
+                if _EVENT_DAY.search(unit):
+                    dated_claims.add(claim)
             if metric := _OBSERVATION.search(unit):
                 if (period := statistical_period(unit) or statistical_period(title)) and (values := numeric_marks(unit)):
                     observations.add((topic, metric[0], period, values))
         rules.update(_NAMED_RULE.findall(part))
-    return claims, rules, observations
+    return claims, rules, observations, dated_claims
 
 
-def same_recorded_event(left, right):
+def same_recorded_event(left, right, *, cross_day=False):
+    days = abs((left["published_local_day"] - right["published_local_day"]).days)
     if (left.get("is_update") or right.get("is_update") or left["scope"] != right["scope"]
-            or left["published_local_day"] != right["published_local_day"]):
+            or days > (2 if cross_day else 0)):
         return False
     if not left.get("source_url") or left["source_url"] == right.get("source_url"):
         return False
@@ -184,15 +237,19 @@ def same_recorded_event(left, right):
         return False
     a, b = (recorded_anchors(d["title"], d.get("topic"), tuple(d["input_parts"][:8])) for d in (left, right))
     if left["scope"] == "company":
-        return bool(a[0] & b[0])
+        return bool(a[3] & b[3] if days else a[0] & b[0])
+    if days:
+        if _FORECAST_REPORT.search(left["title"]) or _FORECAST_REPORT.search(right["title"]):
+            return False
+        return bool(a[2] & b[2])
     return bool(a[1] & b[1] or a[2] & b[2])
 
 
-def compatible(first, other):
+def compatible(first, other, *, cross_day=False):
     left, first_signature = first
     right, other_signature = other
     if first_signature is None or other_signature is None:
-        return same_recorded_event(left, right)
+        return same_recorded_event(left, right, cross_day=cross_day)
     if (first_signature[0] != other_signature[0] or left["issuer_id"] != right["issuer_id"]
             or left["instrument_id"] != right["instrument_id"]):
         return False
@@ -204,6 +261,11 @@ def compatible(first, other):
     if product != other_product or (direction and other_direction and direction != other_direction):
         return False
     if value is not None and other_value is not None:
+        if cross_day and days and (
+            not left.get("source_url") or left.get("source_url") == right.get("source_url")
+            or product in _GENERIC_TARGETS
+        ):
+            return False
         return days <= 1 and value == other_value
     # In the absence of an amount on both editions, require the same dated named target.
     return days == 0 and target == other_target and (
@@ -211,9 +273,11 @@ def compatible(first, other):
     )
 
 
-def compatible_members(a, b):
-    if compatible((a[0], a[2]), (b[0], b[2])):
+def compatible_members(a, b, *, cross_day=False):
+    if compatible((a[0], a[2]), (b[0], b[2]), cross_day=cross_day):
         return True
+    if cross_day and a[0]["published_local_day"] != b[0]["published_local_day"]:
+        return False
     left, right = a[2], b[2]
     return bool(left and right and left[0] == right[0] == "contract" and left[1] == right[1]
                 and (left[-1] is None or right[-1] is None or left[-1] == right[-1])
@@ -251,10 +315,10 @@ def shorter_award(text, name, signature, earlier_text):
     return chunks[2].lstrip()
 
 
-def render_bundle(bundle):
+def render_bundle(bundle, *, dated=False):
     if len(bundle) == 1:
         document, positions, _ = bundle[0]
-        return render_event_evidence(document, positions)
+        return render_event_evidence(document, positions, dated=dated)
     ordered = sorted(bundle, key=lambda row: (
         row[0]["available_at"], row[0]["kind"] != "news", row[0]["doc_version_id"],
     ))
@@ -263,6 +327,7 @@ def render_bundle(bundle):
     is_contract = signature is not None and signature[0] == "contract"
     name = next((d["input_heading"].split(" · ", 1)[0] for d, _, _ in ordered if d["kind"] == "news"), "")
     parts, text_blocks = [], []
+    stated = set()
     for document, positions, proof in ordered:
         source = selected_text(document, positions)
         short = [shorter_award(part, name, proof, parts)
@@ -278,33 +343,51 @@ def render_bundle(bundle):
         if document["kind"] != anchor["kind"] and not is_contract:
             # Earnings numbers require their original report title and period.
             text_blocks.append(document["title"])
-        text_blocks.extend(event_parts(document, short))
+        rendered = event_parts(document, short, dated=dated)
+        if dated:
+            for part in rendered:
+                clauses = []
+                for clause in _COMPLETE_SENTENCE.split(part):
+                    if (len(clause) >= 20 and clause.endswith(("。", "！", "？")) and "\n" not in clause
+                            and not _RELATIVE_REFERENCE.search(clause)):
+                        if clause in stated:
+                            continue
+                        stated.add(clause)
+                    clauses.append(clause)
+                if compact := "".join(clauses).strip():
+                    text_blocks.append(compact)
+        else:
+            text_blocks.extend(rendered)
         parts.extend(source)
     return heading + "\n" + "\n".join(text_blocks)
 
 
-def fuse_sections(news, announcements):
+def fuse_sections(news, announcements, *, cross_day=False):
     """Return both text sections from selected, already validated evidence ordinals."""
     bundles = []
-    same_day = {}
+    by_publication_day = {}
+    offsets = (0, -1, 1, -2, 2) if cross_day else (0,)
     for document, positions in (*news, *announcements):
         signature = event_descriptor(document)
         row = document, positions, signature
-        key = document["scope"], document["published_local_day"]
-        for bundle in same_day.get(key, ()):
+        scope, day = document["scope"], document["published_local_day"]
+        key = scope, day
+        candidates = (bundle for offset in offsets
+                      for bundle in by_publication_day.get((scope, day + timedelta(days=offset)), ()))
+        for bundle in candidates:
             anchor = bundle[0]
-            if compatible((anchor[0], anchor[2]), (document, signature)) and all(
-                compatible_members(member, row) for member in bundle[1:]
+            if compatible((anchor[0], anchor[2]), (document, signature), cross_day=cross_day) and all(
+                compatible_members(member, row, cross_day=cross_day) for member in bundle[1:]
             ):
                 bundle.append(row)
                 break
         else:
             new = [row]
             bundles.append(new)
-            same_day.setdefault(key, []).append(new)
+            by_publication_day.setdefault(key, []).append(new)
 
     out_news, out_announcements = [], []
     for bundle in bundles:
         sink = out_news if any(d["kind"] == "news" for d, _, _ in bundle) else out_announcements
-        sink.append(render_bundle(bundle))
+        sink.append(render_bundle(bundle, dated=cross_day))
     return {"news": tuple(out_news), "announcements": tuple(out_announcements)}

@@ -78,3 +78,40 @@ def test_independent_statistical_reporting_needs_the_same_metric_period_and_valu
 def test_financial_table_rewrite_preserves_sign_units_and_other_qualifiers():
     text = "单位：元 币种：人民币\n营业收入|12,360.00|-392.1200|0.00%\n预计值需验收"
     assert compact_event_part(text) == "单位：人民币元\n营业收入|12360|-392.12|0%\n预计值需验收"
+    original = "单位：元 币种:人民币 审计类型：未经审计\n本报告期|上年同期|同比增减\n营业收入|12,360.00|392.1200|0.00%"
+    assert compact_event_part(original, dated=True) == (
+        "单位：人民币元，未经审计\n本期|上年同期|同比\n营业收入|12360|392.12|0.00%"
+    )
+
+
+def test_cross_day_event_uses_the_transaction_date_and_keeps_the_later_source_clock():
+    claim = "某公司1月3日增持本公司500万股，占总股本2%。"
+    article = evidence(1, "某公司发布控股股东增持进展", claim)
+    original = evidence(2, "增持股份情况公告", claim + "增持交易仍需完成股份登记。",
+                        day=5, kind="announcement")
+    article[0]["source_url"] = "https://publisher.example/story"
+    original[0]["source_url"] = "https://exchange.example/announcement"
+    independent = fuse_sections([article], [original])
+    assert independent["news"] and independent["announcements"]
+    combined = fuse_sections([article], [original], cross_day=True)
+    assert not combined["announcements"]
+    assert "公告 · 2023-01-05" in combined["news"][0]
+    assert combined["news"][0].count(claim) == 1
+    assert "增持交易仍需完成股份登记" in combined["news"][0]
+    before = fuse_sections([article], [], cross_day=True)
+    assert "股份登记" not in before["news"][0]
+    original[0]["is_update"] = True
+    assert fuse_sections([article], [original], cross_day=True)["announcements"]
+
+
+def test_relative_statements_keep_each_publication_context():
+    dated = "某公司1月3日增持本公司500万股，占总股本2%。"
+    relative = "公司本月还将披露股东后续增持股份的具体安排。"
+    article = evidence(1, "某公司股东增持进展", dated + relative)
+    filing = evidence(2, "增持股份情况公告", dated + relative, day=5, kind="announcement")
+    article[0]["source_url"] = "https://publisher.example/story"
+    filing[0]["source_url"] = "https://exchange.example/announcement"
+    groups = fuse_sections([article], [filing], cross_day=True)
+    assert not groups["announcements"]
+    assert groups["news"][0].count(dated) == 1
+    assert groups["news"][0].count(relative) == 2

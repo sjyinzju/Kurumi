@@ -9,7 +9,14 @@ from pathlib import Path
 
 import duckdb
 
-from kurumi.cn_m3_event_fusion import EVENT_FUSION_SELECTION
+from kurumi.cn_m3_event_fusion import EVENT_FUSION_SELECTIONS
+from kurumi.cn_m3_industry import (
+    OBSERVED_INDUSTRY_COLUMN,
+    OBSERVED_INDUSTRY_JOIN,
+    OBSERVED_INDUSTRY_KEY,
+    load_csrc_members,
+    observed_industry_file,
+)
 from kurumi.cn_m3_text_index import CAPS, ENHANCED_JOINT_CAP, JOINT_CAP, RECURRING, SCOPE_BITS
 from kurumi.cn_text_index import checked_anchor
 from kurumi.cn_text_sources import file_hash, read_json, write_json
@@ -24,9 +31,11 @@ EVIDENCE_CHECKS = """
     OR date_diff('day',doc.published_local_day,ref.local_trade_date) NOT BETWEEN 0 AND doc.lifetime_days-1
     OR (doc.scope='company' AND (doc.issuer_id IS DISTINCT FROM ref.issuer_id OR
                                  doc.instrument_id IS DISTINCT FROM ref.instrument_id))
-    OR (doc.scope='industry' AND NOT coalesce(list_contains(doc.targets,ref.industry_key),false))
+    OR (doc.scope='industry' AND NOT (coalesce(list_contains(doc.targets,ref.industry_key),false) OR
+                                    coalesce(list_contains(doc.targets,ref.observed_industry_key),false)))
     OR (doc.scope IN ('market','macro') AND (doc.targets <> ['CN'] OR NOT starts_with(ref.instrument_id,'CN-')))
     OR (doc.scope='other' AND NOT (coalesce(list_contains(doc.targets,ref.industry_key),false) OR
+                                  coalesce(list_contains(doc.targets,ref.observed_industry_key),false) OR
                                   list_contains(doc.targets,'CN') AND starts_with(ref.instrument_id,'CN-')))
     OR (doc.next_available_at<=ref.asof_utc AND
         date_diff('day',doc.next_published_day,ref.local_trade_date) BETWEEN 0 AND doc.next_lifetime_days-1)
@@ -70,6 +79,9 @@ def check_docs(con, enhanced=False):
           OR scope IN ('market','macro') AND targets<>['CN']
           OR time_precision='date' AND available_at <>
                (published_local_day+1)::TIMESTAMP - INTERVAL 8 HOURS
+          OR CASE WHEN starts_with(time_precision,'date@') THEN
+                available_at<>timezone(substr(time_precision,6),(published_local_day+1)::TIMESTAMP)
+             ELSE false END
         LIMIT 1
     """, "Invalid shared evidence")
     bad(con, "SELECT doc_version_id FROM documents GROUP BY 1 HAVING count(*)<>1 LIMIT 1",
@@ -104,19 +116,30 @@ def check_docs(con, enhanced=False):
     """)
 
 
-def check_month(con, path, numeric_year, month, enhanced=False):
+def check_month(con, path, numeric_year, month, enhanced=False, *, observed_stock=None, pilot=False):
     limits = (BUDGET, BUDGET, ENHANCED_JOINT_CAP) if enhanced else (CAPS["news"][1], CAPS["announcement"][1], JOINT_CAP)
-    read_view(con, "idx", path)
+    read_view(con, "raw_idx", path)
     read_view(con, "num_parts", numeric_year)
+    observed_joins = ""
+    observed_projection = "NULL::VARCHAR"
+    index_columns = f"*,NULL::VARCHAR AS {OBSERVED_INDUSTRY_COLUMN}"
+    if observed_stock is not None:
+        read_view(con, "observed_stock", observed_stock)
+        observed_joins = f"LEFT JOIN observed_stock q USING(instrument_id,issuer_id,local_trade_date) {OBSERVED_INDUSTRY_JOIN}"
+        observed_projection = OBSERVED_INDUSTRY_KEY
+        index_columns = "*"
+    con.execute(f"CREATE OR REPLACE TEMP VIEW idx AS SELECT {index_columns} FROM raw_idx")
     month_start = date.fromisoformat(month + "-01")
-    con.execute("""
-        CREATE OR REPLACE TEMP TABLE num AS SELECT sample_id,instrument_id,issuer_id,local_trade_date,
-               asof_utc,split,classification_version || '|' || industry_code_asof AS industry_key
-        FROM num_parts WHERE local_trade_date>=?
-           AND local_trade_date<date_trunc('month', ?::DATE + INTERVAL 1 MONTH)
+    anchor_filter = "SEMI JOIN idx USING(sample_id)" if pilot else ""
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE num AS SELECT y.sample_id,y.instrument_id,y.issuer_id,y.local_trade_date,
+               y.asof_utc,y.split,y.classification_version || '|' || y.industry_code_asof AS industry_key,
+               {observed_projection} AS {OBSERVED_INDUSTRY_COLUMN}
+        FROM num_parts y {anchor_filter} {observed_joins} WHERE y.local_trade_date>=?
+           AND y.local_trade_date<date_trunc('month', ?::DATE + INTERVAL 1 MONTH)
     """, [month_start, month_start])
     bad(con, "SELECT sample_id FROM idx GROUP BY 1 HAVING count(*)<>1 LIMIT 1", "Repeated sample index row")
-    diff = " OR ".join(f"i.{k} IS DISTINCT FROM n.{k}" for k in BASE_COLUMNS)
+    diff = " OR ".join(f"i.{k} IS DISTINCT FROM n.{k}" for k in (*BASE_COLUMNS, OBSERVED_INDUSTRY_COLUMN))
     bad(con, f"""SELECT coalesce(i.sample_id,n.sample_id) FROM idx i FULL JOIN num n USING(sample_id)
                 WHERE {diff} LIMIT 1""", "Missing sample or structured identity/cutoff/split mismatch")
     bad(con, """
@@ -132,10 +155,10 @@ def check_month(con, path, numeric_year, month, enhanced=False):
     """, "Invalid condition, token budget, or selection array", limits)
     con.execute("""
         CREATE OR REPLACE TEMP TABLE reference_rows AS
-        SELECT sample_id,instrument_id,issuer_id,local_trade_date,asof_utc,industry_key,
+        SELECT sample_id,instrument_id,issuer_id,local_trade_date,asof_utc,industry_key,observed_industry_key,
                'news' AS mode,unnest(news_refs) AS docref,unnest(news_parts) AS parts FROM idx
         UNION ALL
-        SELECT sample_id,instrument_id,issuer_id,local_trade_date,asof_utc,industry_key,
+        SELECT sample_id,instrument_id,issuer_id,local_trade_date,asof_utc,industry_key,observed_industry_key,
                'announcement' AS mode,unnest(announcement_refs) AS docref,unnest(announcement_parts) AS parts FROM idx
     """)
     bad(con, f"""SELECT ref.sample_id FROM reference_rows ref LEFT JOIN doc ON doc_version_id=ref.docref
@@ -242,6 +265,9 @@ def verify(numeric, text, view, scratch, *, pilot=False):
     con.execute("SET enable_progress_bar=false")
     con.execute("SET TimeZone='UTC'")
     read_view(con, "documents", text / "documents/*/*.parquet")
+    observed = observed_industry_file(text, start)
+    if observed:
+        load_csrc_members(con, observed)
     con.read_parquet(str(pinned)).project("sample_id").create_view("supervised")
     if view:
         con.execute("CREATE TEMP TABLE frozen_samples AS SELECT sample_id,'train' AS phase FROM read_parquet(?) "
@@ -249,7 +275,7 @@ def verify(numeric, text, view, scratch, *, pilot=False):
                     [str(view / "train.parquet"), str(view / "validation.parquet")])
     else:
         con.execute("CREATE TEMP TABLE frozen_samples (sample_id VARCHAR,phase VARCHAR)")
-    enhanced = start["config"].get("selection") in {"cn-m3-joint-events.v2", EVENT_FUSION_SELECTION}
+    enhanced = start["config"].get("selection") in {"cn-m3-joint-events.v2", *EVENT_FUSION_SELECTIONS}
     check_docs(con, enhanced)
     con.execute("CREATE TEMP TABLE chosen_news_docs (docref VARCHAR, provider VARCHAR)")
     overall = defaultdict(Counter)
@@ -261,7 +287,9 @@ def verify(numeric, text, view, scratch, *, pilot=False):
     for path in sorted((text / "sample_text_index").glob("month=*/part.parquet")):
         month = path.parent.name.split("=")[1]
         named = numeric / "samples" / "market_id=CN" / f"year={month[:4]}" / "*.parquet"
-        aggregate, chosen, source, parts, n = check_month(con, path, named, month, enhanced)
+        stock = numeric / "stock_daily" / "market_id=CN" / f"year={month[:4]}" / "*.parquet" if observed else None
+        aggregate, chosen, source, parts, n = check_month(con, path, named, month, enhanced,
+                                                         observed_stock=stock, pilot=pilot)
         exact += n
         add_strata(overall, aggregate, "split")
         add_strata(frozen, chosen, "frozen")
