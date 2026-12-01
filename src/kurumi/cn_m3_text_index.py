@@ -12,7 +12,9 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import date
+from decimal import Decimal
 from functools import lru_cache
+from heapq import merge
 from pathlib import Path
 
 import duckdb
@@ -25,11 +27,20 @@ from .cn_text_corpus import NativeBudget, reporting_period
 from .cn_text_index import PARTS, REFS, UTC_TS, checked_anchor
 from .cn_text_sources import file_hash, read_json, write_json
 from .karpo_numeric import KARPO_CODE_REVISION
-from .text_input import (BUDGET, TRAIN_CONDITIONS, compact_evidence_applicable, fact_positions,
-                         nonduplicate_news_parts, render_evidence, section_text)
+from .text_input import (
+    BUDGET,
+    TRAIN_CONDITIONS,
+    compact_evidence_applicable,
+    fact_positions,
+    material_keys,
+    nonduplicate_news_parts,
+    render_evidence,
+    section_text,
+)
 
 CAPS = {"news": (235, 860), "announcement": (580, 1000)}
 JOINT_CAP = 1600
+ENHANCED_JOINT_CAP = 1840
 SCOPE_BITS = {scope: 1 << i for i, scope in enumerate(SCOPE_ORDER)}
 RECURRING = {"national_output", "prices", "pmi", "employment", "external_trade", "national_credit"}
 ACCOUNTING_TABLE = re.compile(r"营业总?收入|归母净利润|股东的净利润|每股收益|经营活动现金流|非经常性损益|总资产")
@@ -46,9 +57,23 @@ FIN_FIELD = {
     "经营活动产生的现金流量净额": "operating_cashflow_ttm", "资产总额": "assets", "负债总额": "liabilities",
 }
 SCALES = {"元": 1, "万元": 10_000, "亿元": 100_000_000}
+BALANCE = re.compile(r"^(?:本报告期末|报告期末|期末)[，,:： ]*(?:本公司|本集团|公司)?"
+                     r"(资产总额|总资产|负债总额|归母所有者权益|归属于母公司股东权益)"
+                     r"(?:[（(](元|万元|亿元)[）)])?(?:为|达|共计|\|)?\s*([-−+]?\d+(?:,\d{3})*(?:\.\d+)?)"
+                     r"\s*(元|万元|亿元)?[。.]?$")
+BALANCE_FIELD = {"资产总额": "assets", "总资产": "assets", "负债总额": "liabilities",
+                 "归母所有者权益": "parent_equity", "归属于母公司股东权益": "parent_equity"}
+PERIOD_END = {"年度": (12, 31), "第一季度": (3, 31), "半年度": (6, 30), "第三季度": (9, 30)}
+MODEL_ANNUAL = re.compile(r"^(?:(20\d{2})年(?:度)?[，, ]*)?(?:本公司|公司|本集团)?"
+                          r"(?:实现)?(营业总?收入|归母净利润|经营现金流净额|资产总额|负债总额)"
+                          r"(?:为|达|达到|共计)?[：: ]*([-−+]?\d+(?:,\d{3})*(?:\.\d+)?)"
+                          r"\s*(元|万元|亿元)[。.]?$")
+MODEL_ANNUAL_FIELDS = FIN_FIELD | {"归母净利润": "net_income_parent_ttm", "经营现金流净额": "operating_cashflow_ttm"}
+PURE_CLOSE = re.compile(r"^(?:该股|公司股票|该股票)?(?:当日|当天)?收盘价(?:为|报)\s*"
+                       r"(\d+(?:\.\d+)?)\s*(?:元/股|元每股|元)[。.]?$")
 SNAPSHOT_COLUMNS = (
     "fundamental_snapshot_id", "issuer_id", "available_at", "fiscal_period_end", "reporting_currency",
-    "revenue_ttm", "net_income_parent_ttm", "operating_cashflow_ttm", "assets", "liabilities",
+    "revenue_ttm", "net_income_parent_ttm", "operating_cashflow_ttm", "assets", "liabilities", "parent_equity",
 )
 INDEX = pa.schema([
     ("sample_id", pa.string()), ("local_trade_date", pa.date32()), ("asof_utc", UTC_TS),
@@ -87,6 +112,47 @@ def duplicate_in_snapshot(fact, snapshot, issuer, cutoff):
                 and snapshot[field] == value)
 
 
+def rendered_financial_fact(document, text):
+    """Recognize exact atomic amounts with a fiscal period present in the model."""
+    if document["kind"] != "announcement" or document["document_class"] != "periodic":
+        return None
+    period = reporting_period(document["title"])
+    if not period or period[1] not in PERIOD_END:
+        return None
+    value = unicodedata.normalize("NFKC", text.strip())
+    fiscal_end = date(int(period[0]), *PERIOD_END[period[1]])
+    if (balance := BALANCE.fullmatch(value)) and (currency := balance[2] or balance[4]):
+        if balance[2] and balance[4] and balance[2] != balance[4]:
+            return None
+        amount = Decimal(balance[3].replace(",", "").replace("−", "-")) * SCALES[currency]
+        return BALANCE_FIELD[balance[1]], fiscal_end, amount
+    if period[1] == "年度" and (annual := MODEL_ANNUAL.fullmatch(value)) and annual[1] in (None, period[0]):
+        amount = Decimal(annual[3].replace(",", "").replace("−", "-")) * SCALES[annual[4]]
+        return MODEL_ANNUAL_FIELDS[annual[2]], fiscal_end, amount
+    return None
+
+
+def duplicate_in_rendered_snapshot(fact, snapshot, issuer, cutoff):
+    if fact is None or snapshot is None:
+        return False
+    field, period, amount = fact
+    value = snapshot.get(field)
+    if value is None or not math.isfinite(value):
+        return False
+    # v3_final_full60 displays financial amounts in millions with 3 significant digits.
+    return (snapshot["issuer_id"] == issuer and snapshot["available_at"] <= cutoff
+            and snapshot["fiscal_period_end"] == period and snapshot["reporting_currency"] == "CNY"
+            and Decimal(str(value)) == amount
+            and Decimal(format(value / 1_000_000, ".3g")) * 1_000_000 == amount)
+
+
+def reported_close(document, text):
+    if document["kind"] != "news" or document["scope"] != "company":
+        return None
+    if match := PURE_CLOSE.fullmatch(unicodedata.normalize("NFKC", text.strip())):
+        return Decimal(match[1])
+
+
 def version_priority(d):
     return (d["available_at"], d["is_update"], "报告摘要" not in d["title"],
             d["provider"] in {"CNINFO", "SSE-disclosure", "SZSE-disclosure", "BSE-disclosure"},
@@ -105,7 +171,10 @@ class EvidenceTimeline:
             doc["ordinal"] = doc["published_local_day"].toordinal()
             doc["best_facts"] = sorted(range(len(doc["input_parts"])),
                                        key=lambda i: (-doc["fact_scores"][i], doc["fact_tokens"][i], i))
-            doc["exact_numeric"] = [disclosed_number(doc, part) for part in doc["input_parts"]]
+            recognizer = rendered_financial_fact if "semantic_keys" in doc else disclosed_number
+            doc["exact_numeric"] = [recognizer(doc, part) for part in doc["input_parts"]]
+            if "semantic_keys" in doc and doc["kind"] == "news" and doc["scope"] == "company":
+                doc["exact_close"] = [reported_close(doc, part) for part in doc["input_parts"]]
             doc["core_table"] = {
                 i for i, part in enumerate(doc["input_parts"])
                 if doc["document_class"] == "periodic" and "|" in part
@@ -297,7 +366,12 @@ class M3Selection:
         hard_news = hard_news // 16 * 16
         news, nparts, ncost, n_facts = self.news(tuple(company), self.timeline.background(day, cutoff, industry),
                                                 day.toordinal(), prior_news, hard_news)
-        ann_facts = {self.docs[ref]["evidence_keys"][i] for ref, parts in zip(ann, aparts, strict=True)
+        return self.index_row(sample, news, nparts, ncost, n_facts, ann, aparts, acost, a_facts)
+
+    def index_row(self, sample, news, nparts, ncost, n_facts, ann, aparts, acost, a_facts):
+        day, cutoff, industry = (sample[key] for key in ("local_trade_date", "asof_utc", "industry_key"))
+        symbol = sample["instrument_id"]
+        ann_facts = {material_keys(self.docs[ref])[i] for ref, parts in zip(ann, aparts, strict=True)
                      for i in fact_positions(self.docs[ref], parts)}
         flags = combined = 0
         old_style = False
@@ -318,6 +392,167 @@ class M3Selection:
         )
 
 
+class EnhancedSelection(M3Selection):
+    """Allocate one token budget over the eligible news and announcement facts."""
+
+    @lru_cache(maxsize=5_000)
+    def ranked(self, mode, references, snapshot_id=None, ordinal=None, preferred=()):
+        candidates = []
+        preferred = {ref: set(keys) for ref, keys in preferred}
+        snapshot = self.fundamentals.get(snapshot_id)
+        versions = self.current_versions(references)
+        latest = max((d["available_at"] for d in versions if d["document_class"] == "periodic"), default=None)
+        for d in versions:
+            ref = d["doc_version_id"]
+            prior = preferred.get(ref, ())
+            for i in d["best_facts"]:
+                if not d["usable_facts"][i] or d["fact_tokens"][i] + d["heading_tokens"] >= BUDGET:
+                    continue
+                if snapshot and duplicate_in_rendered_snapshot(
+                    d["exact_numeric"][i], snapshot, d["issuer_id"], snapshot["available_at"]
+                ):
+                    continue
+                score = self.fact_rank(d, i, ordinal, latest)
+                if d["evidence_keys"][i] in prior:
+                    score += 8 if mode == "announcement" else 6
+                if mode == "announcement" and d["document_class"] == "periodic" and i in d["core_table"]:
+                    score -= 2
+                if d["scope"] == "other":
+                    score += 2
+                if d["scope"] in ("industry", "market") and ordinal is not None:
+                    score += 1
+                cost = d["fact_tokens"][i] + 2
+                score -= max(0, cost - 115) / 95
+                if score >= 9:
+                    candidates.append((score, ref, i, cost, d["event_keys"][i], d["semantic_keys"][i], d["scope"]))
+        candidates.sort(reverse=True)
+        ordered = []
+        event_uses = Counter()
+        seen_keys = set()
+        for score, ref, i, cost, event, material, scope in candidates:
+            if material in seen_keys:
+                continue
+            seen_keys.add(material)
+            novelty = event_uses[event]
+            event_uses[event] += 1
+            # Additional facts about a single event remain usable, with diminishing value.
+            ordered.append((score - min(7, novelty * (1.1 if mode == "announcement" else 1.65)),
+                            ref, i, cost, event, material, scope))
+        available_cost = 0
+        frontier = []
+        for item in sorted(ordered, reverse=True):
+            frontier.append(item)
+            available_cost += item[3]
+            if available_cost >= 4 * ENHANCED_JOINT_CAP:
+                break
+        return tuple(frontier)
+
+    @lru_cache(maxsize=20_000)
+    def section(self, mode, references, parts):
+        if not references:
+            return 0
+        return self.budget.count(section_text(mode, [
+            render_evidence(self.docs[ref], positions) for ref, positions in zip(references, parts, strict=True)
+        ]))
+
+    @staticmethod
+    def result_parts(positions):
+        return tuple(positions), tuple(tuple(sorted(p)) for p in positions.values())
+
+    def build(self, sample):
+        day, cutoff, industry = (sample[k] for k in ("local_trade_date", "asof_utc", "industry_key"))
+        src = sample["instrument_id"]
+        ann_refs = tuple(self.timeline.eligible(src, "announcement", sample))
+        news_refs = tuple(self.timeline.eligible(src, "news", sample)) + self.timeline.background(day, cutoff, industry)
+        sid = sample["fundamental_snapshot_id"]
+        if snapshot := self.fundamentals.get(sid):
+            if snapshot["available_at"] > cutoff or snapshot["issuer_id"] != sample["issuer_id"]:
+                raise ValueError(f"Financial snapshot after its prediction cutoff at {sample['sample_id']}")
+        ann_past = self.previous_parts(sample["previous_announcements"], sample["previous_ann_parts"], ann_refs)
+        news_past = self.previous_parts(sample["previous_news"], sample["previous_news_parts"], news_refs)
+        ann = self.ranked("announcement", ann_refs, snapshot_id=sid, preferred=ann_past)
+        news = self.ranked("news", news_refs, ordinal=day.toordinal(), preferred=news_past)
+        available_news_scopes = {entry[-1] for entry in news if entry[0] >= 12}
+        unique_local_events = {
+            entry[4] for entry in news if entry[-1] in {"company", "industry", "other"} and entry[0] >= 15
+        }
+        target = 1056 + min(3, len(available_news_scopes)) * 35 + min(4, len(unique_local_events)) * 36
+        if (ann and ann[0][0] >= 30 and ann[0][3] > 220) or (
+            news and news[0][0] >= 30 and news[0][3] > 220
+        ):
+            target += 110
+        positions = {"announcement": {}, "news": {}}
+        estimate = {"announcement": 8, "news": 8}
+        seen = set()
+        events = Counter()
+        scope_uses = Counter()
+        history = []
+        quote = sample.get("quoted_close")
+        displayed_close = Decimal(format(quote, ".8g")) if quote is not None and math.isfinite(quote) else None
+
+        def add(entry, allow_larger=False):
+            score, ref, i, cost, event, key, scope = entry
+            d = self.docs[ref]
+            mode = d["kind"]
+            first = ref not in positions[mode]
+            provisional = cost + (d["heading_tokens"] + 2 if first else 0)
+            if key in seen or estimate[mode] + provisional > BUDGET:
+                return
+            if (displayed_close is not None and d.get("exact_close") and d["published_local_day"] == day
+                    and d["exact_close"][i] == displayed_close):
+                return
+            importance = score - min(6, events[event]) - min(4, max(0, scope_uses[scope] - 2) * .75)
+            if history and importance < 9.5 and not allow_larger:
+                return
+            allowed = min(ENHANCED_JOINT_CAP - 16, target + 100) if importance >= 23 else target
+            if sum(estimate.values()) + provisional > allowed and not allow_larger:
+                return
+            positions[mode].setdefault(ref, []).append(i)
+            estimate[mode] += provisional
+            seen.add(key)
+            events[event] += 1
+            if mode == "news":
+                scope_uses[scope] += 1
+            history.append((mode, ref, i))
+
+        # Preserve previously selected issuer evidence while it is usable and current.
+        # The identifiers are the prior input for every sample, independent of the quality benchmark.
+        prior_direct = {ref: set(keys) for ref, keys in news_past if self.docs[ref]["scope"] == "company"}
+        for entry in news:
+            ref, i = entry[1:3]
+            if ref in prior_direct and self.docs[ref]["evidence_keys"][i] in prior_direct[ref]:
+                add(entry, allow_larger=True)
+        # A well-supported issuer event is specific to the security being predicted.
+        direct = next((item for item in news if item[-1] == "company" and item[0] >= 18), None)
+        if direct:
+            add(direct, allow_larger=True)
+        # Keep a usable anchor for each modality before spending the remaining budget.
+        for candidate in news:
+            if positions["news"]:
+                break
+            add(candidate, allow_larger=True)
+        for candidate in ann:
+            add(candidate, allow_larger=True)
+            if positions["announcement"]:
+                break
+        for candidate in merge(news, ann, reverse=True):
+            add(candidate)
+            if sum(estimate.values()) >= target + 70:
+                break
+        while True:
+            nrefs, nparts = self.result_parts(positions["news"])
+            arefs, aparts = self.result_parts(positions["announcement"])
+            ntokens = self.section("news", nrefs, nparts)
+            atokens = self.section("announcement", arefs, aparts)
+            if max(ntokens, atokens) <= BUDGET and ntokens + atokens <= ENHANCED_JOINT_CAP:
+                return self.index_row(sample, nrefs, nparts, ntokens, sum(map(len, nparts)),
+                                      arefs, aparts, atokens, sum(map(len, aparts)))
+            mode, ref, i = history.pop()
+            positions[mode][ref].remove(i)
+            if not positions[mode][ref]:
+                del positions[mode][ref]
+
+
 def input_paths(numeric, year):
     return sorted((numeric / "samples" / "market_id=CN" / f"year={year}").glob("*.parquet"))
 
@@ -327,7 +562,7 @@ def compact_paths(root, year):
 
 
 def year_job(task):
-    numeric, catalog, output, tokenizer, legacy, year, months = task
+    numeric, catalog, output, tokenizer, legacy, year, months, anchors = task
     con = duckdb.connect(config={"threads": "2", "memory_limit": "1GB", "temp_directory": str(output / ".spill" / str(year))})
     fact_paths = [p for p in compact_paths(catalog, year) if p.is_file()]
     if not fact_paths:
@@ -338,6 +573,7 @@ def year_job(task):
     dependency = hashlib.sha256(json.dumps([
         file_hash(Path(__file__)), file_hash(Path(__file__).with_name("text_input.py")),
         file_hash(numeric / "manifest.json"), file_hash(legacy / "manifest.json"), *[file_hash(p) for p in fact_paths],
+        file_hash(anchors) if anchors else None,
     ]).encode()).hexdigest()
     remaining = []
     for month in months:
@@ -354,10 +590,25 @@ def year_job(task):
         con.close()
         return
     con.read_parquet([str(p) for p in inputs]).create_view("year_samples")
-    con.execute("""
-        CREATE VIEW sample_projection AS SELECT sample_id, local_trade_date, asof_utc, instrument_id, issuer_id,
-              classification_version || '|' || industry_code_asof AS industry_key, split, fundamental_snapshot_id
-        FROM year_samples
+    filter_ids = ""
+    if anchors:
+        con.read_parquet(str(anchors)).project("sample_id").create_view("pilot_anchors")
+        filter_ids = "SEMI JOIN pilot_anchors USING(sample_id)"
+    enhanced = "semantic_keys" in pq.ParquetFile(fact_paths[-1]).schema_arrow.names
+    quoted = "NULL::DOUBLE"
+    market_join = ""
+    if enhanced:
+        stock_dir = numeric / "stock_daily" / "market_id=CN" / f"year={year}"
+        con.read_parquet(str(stock_dir / "*.parquet")).project(
+            "instrument_id,issuer_id,local_trade_date,quote_valid,currency,close_raw"
+        ).create_view("visible_quotes")
+        quoted = "CASE WHEN q.quote_valid AND q.currency='CNY' THEN q.close_raw END"
+        market_join = "LEFT JOIN visible_quotes q USING(instrument_id,issuer_id,local_trade_date)"
+    con.execute(f"""
+        CREATE VIEW sample_projection AS SELECT y.sample_id, y.local_trade_date, y.asof_utc, y.instrument_id,
+              y.issuer_id, y.classification_version || '|' || y.industry_code_asof AS industry_key,
+              y.split, y.fundamental_snapshot_id,{quoted} AS quoted_close
+        FROM year_samples y {filter_ids} {market_join}
     """)
     fundamentals_path = (numeric / "stock_fundamental_asof/**/*.parquet").as_posix()
     fundamentals = con.execute(f"""
@@ -378,7 +629,8 @@ def year_job(task):
         for batch in pq.ParquetFile(p).iter_batches(batch_size=4096, columns=["doc_version_id", "evidence_keys"])
         for row in batch.to_pylist() if row["evidence_keys"]
     }
-    selector = M3Selection(EvidenceTimeline(documents), NativeBudget(tokenizer), snapshots, old_keys)
+    cls = EnhancedSelection if enhanced else M3Selection
+    selector = cls(EvidenceTimeline(documents), NativeBudget(tokenizer), snapshots, old_keys)
     for first in dates:
         month = first.strftime("%Y-%m")
         old_part = legacy / "sample_text_index" / f"month={month}" / "part.parquet"
@@ -417,13 +669,13 @@ def year_job(task):
     con.close()
 
 
-def build_index(numeric, catalog, tokenizer, legacy, output, months, workers):
+def build_index(numeric, catalog, tokenizer, legacy, output, months, workers, *, anchors=None):
     output.mkdir(parents=True, exist_ok=True)
     calendar = defaultdict(list)
     for month in sorted(set(months)):
         calendar[int(month[:4])].append(month)
     task_list = [
-        (numeric, catalog, output, tokenizer, legacy, year, use) for year, use in sorted(calendar.items())
+        (numeric, catalog, output, tokenizer, legacy, year, use, anchors) for year, use in sorted(calendar.items())
     ]
     with ProcessPoolExecutor(max_workers=workers) as pool:
         for result in as_completed([pool.submit(year_job, item) for item in task_list]):
@@ -437,6 +689,7 @@ def release_manifest(numeric, documents, output, tokenizer, index_paths, legacy)
     if num_sha != old["numeric_manifest_sha256"]:
         raise ValueError("Numeric release changed during the M3 build")
     partitions = sorted(documents.glob("year=*/part.parquet"))
+    enhanced = "semantic_keys" in pq.ParquetFile(partitions[0]).schema_arrow.names
     files = {
         str(p.relative_to(output)).replace("\\", "/"): {"bytes": p.stat().st_size, "sha256": file_hash(p)}
         for p in [*index_paths, *partitions]
@@ -451,8 +704,9 @@ def release_manifest(numeric, documents, output, tokenizer, index_paths, legacy)
         sample_manifest_sha256=old["sample_manifest_sha256"], sample_count=count,
         legacy_manifest_sha256=file_hash(legacy / "manifest.json"),
         config=dict(industry_profile="strict", tokenizer=NativeBudget(tokenizer).revision,
-                    encoder=KARPO_CODE_REVISION, modality_caps=CAPS, joint_text_cap=JOINT_CAP,
-                    selection="cn-m3-shared-evidence.v1"),
+                    encoder=KARPO_CODE_REVISION, modality_caps=CAPS if not enhanced else
+                    {mode: BUDGET for mode in CAPS}, joint_text_cap=ENHANCED_JOINT_CAP if enhanced else JOINT_CAP,
+                    selection="cn-m3-joint-events.v2" if enhanced else "cn-m3-shared-evidence.v1"),
         max_native_tokens_per_modality=BUDGET, train_text_condition=TRAIN_CONDITIONS,
         inference_text_condition="both", files=files,
     )
@@ -465,14 +719,16 @@ def main():
     for k in ("numeric", "legacy", "tokenizer", "output"):
         parser.add_argument("--" + k, type=Path, required=True)
     parser.add_argument("--months", nargs="+")
+    parser.add_argument("--pilot-anchors", type=Path)
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
-    if args.months is None:
+    if args.months is None and args.pilot_anchors is None:
         checked_anchor(args.numeric)
     months = args.months or [f"{year}-{month:02}" for year in range(2015, 2027)
                              for month in range(1, (7 if year == 2026 else 13))]
     documents = args.output / "documents"
-    index = build_index(args.numeric, documents, args.tokenizer, args.legacy, args.output, months, args.workers)
+    index = build_index(args.numeric, documents, args.tokenizer, args.legacy, args.output, months, args.workers,
+                        anchors=args.pilot_anchors)
     release_manifest(args.numeric, documents, args.output, args.tokenizer, index, args.legacy)
 
 

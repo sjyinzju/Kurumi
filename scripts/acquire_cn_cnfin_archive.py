@@ -65,6 +65,8 @@ def parse_month(payload, month, receipt):
         if address.netloc != HOST or address.scheme not in ("http", "https") or address.query or not match:
             continue
         section, digits, native = match.groups()
+        if section not in SECTIONS:
+            continue
         day = date(int(digits[:4]), int(digits[4:6]), int(digits[6:]))
         if day.strftime("%Y-%m") != month:
             raise ValueError("out_of_month_article")

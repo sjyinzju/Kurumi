@@ -4,14 +4,14 @@ import argparse
 from pathlib import Path
 
 import duckdb
+from prepare_cn_m3_view import m2_runtime
 
 from kurumi.cn_text_sources import file_hash, read_json, write_json
 from kurumi.karpo_numeric import KarpoNumericEncoder
 from kurumi.text_dataset import NumericTextDataset
-from prepare_cn_m3_view import m2_runtime
 
 
-def check(numeric, text, tokenizer, m2):
+def check(numeric, text, tokenizer, m2, *, publisher_readback=False):
     import torch
 
     m2_runtime(m2.resolve())
@@ -21,7 +21,7 @@ def check(numeric, text, tokenizer, m2):
     manifest = read_json(text / "manifest.json")
     if manifest.get("dataset_status") != "TEXT_READY" or manifest.get("body_store"):
         raise ValueError("Expected the installed compact M3 data")
-    loader = NumericTextDataset(numeric, text)
+    loader = NumericTextDataset(numeric, text, _publisher_readback=publisher_readback)
     native = KarpoNumericEncoder.from_checkpoint(tokenizer)
     con = duckdb.connect(config={"threads": "2", "memory_limit": "1GB"})
     anchors = con.execute("""

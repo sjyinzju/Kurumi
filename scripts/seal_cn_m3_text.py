@@ -10,6 +10,7 @@ import duckdb
 import pyarrow.parquet as pq
 
 from kurumi.cn_m3_facts import compact_fact
+from kurumi.cn_m3_semantics import compact_language, numeric_marks
 from kurumi.cn_text_facts import normal_literal
 from kurumi.cn_text_sources import file_hash, read_json, write_json
 from kurumi.text_input import COMPACT_TEXT_FORMAT
@@ -17,6 +18,8 @@ from kurumi.text_input import COMPACT_TEXT_FORMAT
 
 def migration_receipt(candidate, legacy):
     """Check every previously attributed model fact across the storage migration."""
+    if read_json(legacy / "manifest.json")["format"] == COMPACT_TEXT_FORMAT:
+        return compact_migration_receipt(candidate, legacy)
     con = duckdb.connect(config={"threads": "5", "memory_limit": "4GB"})
     con.read_parquet(str(legacy / "documents/*/*.parquet")).create_view("previous")
     con.read_parquet(str(candidate / "documents/*/*.parquet")).create_view("compact")
@@ -55,6 +58,48 @@ def migration_receipt(candidate, legacy):
     }
 
 
+def compact_migration_receipt(candidate, legacy):
+    """Require the same source, clock, issuer and evidence slots across a compressed upgrade."""
+    con = duckdb.connect(config={"threads": "4", "memory_limit": "3GB"})
+    fields = ("kind", "scope", "topic", "title", "provider", "source_url", "published_local_day", "available_at",
+              "time_precision", "instrument_id", "issuer_id", "targets", "lifetime_days", "document_class",
+              "version_group", "event_thread", "is_update", "duplicate_group", "evidence_keys")
+    changed = " OR ".join(f"a.{c} IS DISTINCT FROM b.{c}" for c in fields)
+    documents = facts = revised = violations = 0
+    try:
+        for path in sorted((legacy / "documents").glob("year=*/part.parquet")):
+            other = candidate / "documents" / path.parent.name / path.name
+            con.read_parquet(str(path)).create_view("old", replace=True)
+            con.read_parquet(str(other)).create_view("new", replace=True)
+            count, volume = con.execute("SELECT count(*),sum(len(evidence_keys)) FROM old").fetchone()
+            documents += count
+            facts += volume
+            mismatch = con.execute(f"""
+                SELECT a.doc_version_id FROM old a LEFT JOIN new b USING(doc_version_id)
+                WHERE b.doc_version_id IS NULL OR {changed} LIMIT 1
+            """).fetchone()
+            if mismatch:
+                raise ValueError(f"Missing or changed original evidence binding in {path.parent.name}: {mismatch[0]}")
+            for batch in con.execute("""
+                SELECT a.input_parts AS before,b.input_parts AS after
+                FROM old a JOIN new b USING(doc_version_id) WHERE a.input_parts<>b.input_parts
+            """).to_arrow_reader(2048):
+                for row in batch.to_pylist():
+                    for before, after in zip(row["before"], row["after"], strict=True):
+                        if before == after:
+                            continue
+                        revised += 1
+                        if compact_language(before) != after or numeric_marks(before) != numeric_marks(after):
+                            violations += 1
+    finally:
+        con.close()
+    return {
+        "old_attributed_document_versions": documents, "old_attributed_facts": facts,
+        "verified_rewritten_facts": revised, "untransferred_attributed_facts": violations,
+        "source_time_issuer_and_evidence_slots_equal": True,
+    }
+
+
 def verify_evidence(candidate, legacy, coverage, semantic, native, migration):
     m = read_json(candidate / "manifest.json")
     digest = file_hash(candidate / "manifest.json")
@@ -76,6 +121,9 @@ def verify_evidence(candidate, legacy, coverage, semantic, native, migration):
     benchmark = candidate / "fixed_reference.parquet"
     if pq.ParquetFile(benchmark).metadata.num_rows != review["literal_and_supported_lower_bound"]["before"]["total"]:
         raise ValueError("Original benchmark evidence was not transferred")
+    prior_benchmark = legacy / "fixed_reference.parquet"
+    if prior_benchmark.is_file() and file_hash(benchmark) != file_hash(prior_benchmark):
+        raise ValueError("The frozen benchmark changed")
     if view["status"] != "frozen" or view["text_manifest_sha256"] != digest or audit["sample_count"] != 63_000 or not (
         audit["m2_encoded_baseline_equal"] and audit["labels_masks_weight_equal"]
         and audit["all_conditions_keep_native_branches_and_readout"]
@@ -105,6 +153,10 @@ def seal(candidate, legacy, coverage, semantic, native, migration):
     identity = candidate / "identity_migration.json"
     if identity.is_file():
         files[identity.name] = {"sha256": file_hash(identity), "bytes": identity.stat().st_size}
+    if manifest["config"].get("selection") == "cn-m3-joint-events.v2":
+        for name in ("event_metrics.json", "supervised_slices.parquet", "source_contribution.json"):
+            path = candidate / name
+            files[name] = {"sha256": file_hash(path), "bytes": path.stat().st_size}
     for name in (
         "train.parquet", "validation.parquet", "train_text.parquet", "validation_text.parquet", "frozen.json",
         "native_token_counts.parquet", "native_audit.json", "GNA.sqlite", "GNA.training.json", "GNA.export.json",
@@ -114,6 +166,10 @@ def seal(candidate, legacy, coverage, semantic, native, migration):
     splits = census["supervised_split"].values()
     count = sum(p["samples"] for p in splits)
     news = sum(p["news_in_joint"] for p in splits)
+    if manifest["config"].get("selection") == "cn-m3-joint-events.v2":
+        events = read_json(candidate / "event_metrics.json")
+        if events["manifest_sha256"] != digest or events["version"] != manifest["text_version"]:
+            raise ValueError("Event audit does not match the selected text")
     ann = sum(p["announcement"] for p in splits)
     quality = review["literal_and_supported_lower_bound"].get("after", {})
     manifest.update(

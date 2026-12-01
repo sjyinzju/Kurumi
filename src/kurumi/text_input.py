@@ -28,9 +28,11 @@ def section_text(modality, blocks):
 def render_evidence(document, parts=()):
     if not parts and "input_text" in document:
         return document["input_text"]
-    return document["input_heading"] + "\n" + "\n".join(document["input_parts"][p] for p in (
-        parts or range(len(document["input_parts"]))
-    ))
+    selected = [document["input_parts"][p] for p in (parts or range(len(document["input_parts"])))]
+    if document.get("semantic_keys"):
+        from .cn_m3_semantics import reduce_repeated_context
+        selected = reduce_repeated_context(document, selected)
+    return document["input_heading"] + "\n" + "\n".join(selected)
 
 
 def compact_evidence_applicable(document, anchor):
@@ -55,8 +57,12 @@ def fact_positions(document, parts=()):
     return parts or range(len(document.get("evidence_keys") or ()))
 
 
+def material_keys(document):
+    return document.get("semantic_keys") or document.get("evidence_keys") or ()
+
+
 def nonduplicate_news_parts(document, parts, announcement_facts):
-    keys = document.get("evidence_keys") or ()
+    keys = material_keys(document)
     if not keys or not announcement_facts:
         return parts
     eligible = tuple(fact_positions(document, parts))

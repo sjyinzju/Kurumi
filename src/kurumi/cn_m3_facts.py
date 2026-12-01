@@ -218,10 +218,13 @@ def worker_init(identity, checkpoint, store, replay, issuer_replay, context_repl
                    context_replay=context_replay)
 
 
-def legacy_news_actor_rows(row, full_body, identity, budget):
+def legacy_news_actor_rows(row, full_body, identity, budget, *, include_connected=False):
     if ANNOUNCEMENT_STYLE.search(full_body[:200]) and "特此公告" in full_body:
         return
     for (instrument, name), spans in actor_spans(row, full_body, identity).items():
+        if include_connected:
+            passages = connected_events(row, full_body, identity, instrument)
+            spans = [*spans, *(p for items in passages.values() for p in items)]
         issuer = identity.issuers[instrument]
         start = row["published_local_day"]
         ref = f"{start.year}:" + sha(f"m3|{row['doc_version_id']}|{issuer}".encode())[:32]
@@ -392,12 +395,13 @@ def year_job(task):
                 ref = f"{day.year}:" + sha(overlay["source_url"].encode())[:32]
                 row = overlay | {"kind": "news", "document_class": "news", "parse_status": "ok",
                                  "doc_version_id": ref, "publisher": overlay.get("publisher"),
+                                 "source_section": overlay.get("section"),
                                  "published_local_day": day, "available_at": stamp, "time_precision": precision}
                 counts[f"new/source/{overlay['provider']}"] += 1
                 for candidate in indirect_rows(row, body, identity, budget):
                     emit(candidate)
                 if HEADLINE_MINING.search(row["title"]):
-                    for candidate in legacy_news_actor_rows(row, body, identity, budget):
+                    for candidate in legacy_news_actor_rows(row, body, identity, budget, include_connected=True):
                         emit(candidate)
     if not processed:
         directory = target / f"year={year}"

@@ -24,7 +24,7 @@ from kurumi.text_dataset import NumericTextDataset
 from kurumi.text_input import COMPACT_TEXT_FORMAT, TRAIN_CONDITIONS, section_text
 
 SEGMENTS = (("train", "fit", 60_000), ("validation", "confirm", 3_000))
-ORIGINAL_CAP = 4_900
+ORIGINAL_CAP = 5_200
 OVERLAY = pa.schema([
     ("sample_id", pa.string()), ("news", pa.string()), ("announcements", pa.string()), ("joint_news", pa.string()),
 ])
@@ -163,10 +163,12 @@ def compute_costs(path, pack_tokens=8192):
             stats[group] = {
                 "originals": len(values), "tokens": int(values.sum()), "max": int(values.max()),
                 "mean": float(values.mean()), "p50": int(np.quantile(values, .50, method="higher")),
+                "p90": int(np.quantile(values, .9, method="higher")),
                 "p95": int(np.quantile(values, .95, method="higher")),
                 "p99": int(np.quantile(values, .99, method="higher")),
                 "text_tokens": int(addition.sum()), "mean_text_tokens": float(addition.mean()),
                 "p50_text_tokens": int(np.quantile(addition, .50, method="higher")),
+                "p90_text_tokens": int(np.quantile(addition, .9, method="higher")),
                 "p95_text_tokens": int(np.quantile(addition, .95, method="higher")),
                 "p99_text_tokens": int(np.quantile(addition, .99, method="higher")),
                 "max_text_tokens": int(addition.max()), "above_half_pack": int(np.count_nonzero(values > pack_tokens // 2)),
@@ -177,7 +179,14 @@ def compute_costs(path, pack_tokens=8192):
 
 
 def frozen_inputs(m2, pool, output, numeric_sha):
-    from kurumi.cn_efficiency_data_v2 import CLASSES, ENDS, ColumnarDataset, target_record, verify_view, view_batches
+    from kurumi.cn_efficiency_data_v2 import (
+        CLASSES,
+        ENDS,
+        ColumnarDataset,
+        target_record,
+        verify_view,
+        view_batches,
+    )
     from kurumi.cn_efficiency_recipes import dated_renderer
 
     config = read_json(m2 / "training.json")
@@ -220,7 +229,6 @@ def frozen_inputs(m2, pool, output, numeric_sha):
 
 def audit(m2, pool, tokenizer, output):
     import torch
-
     from kurumi.cn_efficiency_train import cached_native_tokens, checked_original_plan, serialize
 
     torch.set_num_threads(1)
@@ -281,13 +289,60 @@ def audit(m2, pool, tokenizer, output):
         "all_conditions_keep_native_branches_and_readout": True, "tokenizer": native.tokenizer_revision,
         "pack_tokens": config["pack_tokens"], "median_and_tail": compute_costs(path, config["pack_tokens"]),
     }
+    outcome["packing_by_condition"] = packing_counts(m2, config, path)
     write_json(output / "native_audit.json", outcome)
     return outcome
+
+
+def packing_counts(m2, config, token_table):
+    from kurumi.cn_efficiency_train import View
+
+    class Lengths:
+        batches = View.batches
+
+        def __init__(self, by_sample, group):
+            self.by_sample = by_sample
+            self.group = group
+
+        def _plans(self, keys, field):
+            if field != "tokens":
+                raise ValueError("Packing audit only uses checked native lengths")
+            return ((sample_id, self.by_sample[sample_id][self.group]) for sample_id in keys)
+
+    rows = {r["sample_id"]: r for r in pq.read_table(token_table).to_pylist()}
+    limit = config["pack_tokens"]
+    base = View(m2 / "native.sqlite")
+    result = {}
+    try:
+        for split, update_size in (("fit", config["originals_per_update"]), ("confirm", 8)):
+            estimators = {group: Lengths(rows, group if split == "fit" else "GNA") for group in TRAIN_CONDITIONS}
+            assessed = {group: {"packs": 0, "native_tokens": 0} for group in estimators}
+            checked = 0
+            for batch in base.rows(split, update_size):
+                checked += len(batch)
+                # Keep the row format and replace only the compact plan key.
+                plans = [(*r[:-1], r[1]) for r in batch]
+                for group, calculator in estimators.items():
+                    parts = calculator.batches(plans, "compact", limit, optimize=True)
+                    assessed[group]["packs"] += len(parts)
+                    assessed[group]["native_tokens"] += sum(
+                        rows[r[1]][calculator.group] for r in plans
+                    )
+            if checked != (60_000 if split == "fit" else 3_000):
+                raise ValueError("The packing census does not cover the frozen view")
+            for totals in assessed.values():
+                totals["originals"] = checked
+                totals["utilization"] = totals["native_tokens"] / (totals["packs"] * limit)
+            result[split] = assessed
+    finally:
+        base.db.close()
+    return result
 
 
 def export_group(m2, pool, tokenizer, view, destination, group):
     from kurumi.cn_efficiency_data_v2 import PORTABLE_VERSION
     from kurumi.cn_efficiency_train import configuration_sha256, prepare_records, transform_identity
+
     from kurumi.text_input import text_condition
 
     frozen = read_json(view / "frozen.json")
@@ -360,6 +415,9 @@ def verify_export(m2, destination, view_directory, group, cfg):
                 raise ValueError("Packing did not traverse the same frozen population")
             packed[phase] = {"originals": rows, "m2_packs": base_group_count, "m3_packs": group_count,
                              "m3_native_tokens": by_split[phase]}
+        audit = read_json(view_directory / "native_audit.json").get("packing_by_condition")
+        if audit and any(packed[s]["m3_packs"] != audit[s][group]["packs"] for s in ("fit", "confirm")):
+            raise ValueError("Trainer packing differs from the frozen native length census")
         return {"group": group, "targets_weights_order_checked": True, "m2_trainer_cache_validated": True,
                 "packing": packed, "bytes": destination.stat().st_size, "sha256": file_hash(destination)}
     finally:

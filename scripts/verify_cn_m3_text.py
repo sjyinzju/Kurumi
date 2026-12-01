@@ -8,10 +8,11 @@ from datetime import date
 from pathlib import Path
 
 import duckdb
-from kurumi.cn_m3_text_index import CAPS, JOINT_CAP, RECURRING, SCOPE_BITS
+
+from kurumi.cn_m3_text_index import CAPS, ENHANCED_JOINT_CAP, JOINT_CAP, RECURRING, SCOPE_BITS
 from kurumi.cn_text_index import checked_anchor
 from kurumi.cn_text_sources import file_hash, read_json, write_json
-from kurumi.text_input import COMPACT_TEXT_FORMAT
+from kurumi.text_input import BUDGET, COMPACT_TEXT_FORMAT
 
 BASE_COLUMNS = (
     "sample_id", "instrument_id", "issuer_id", "local_trade_date", "asof_utc", "split", "industry_key",
@@ -30,6 +31,7 @@ EVIDENCE_CHECKS = """
         date_diff('day',doc.next_published_day,ref.local_trade_date) BETWEEN 0 AND doc.next_lifetime_days-1)
     OR ref.parts IS NULL OR len(ref.parts)=0 OR len(list_distinct(ref.parts))<>len(ref.parts)
     OR list_min(ref.parts)<0 OR list_max(ref.parts)>=len(doc.evidence_keys)
+    OR list_contains(list_transform(ref.parts,i->list_extract(doc.usable_facts,i+1)),false)
 """
 SCOPES = "CASE scope " + " ".join(f"WHEN '{s}' THEN {v}" for s, v in SCOPE_BITS.items()) + " END"
 
@@ -50,7 +52,7 @@ def bad(con, sql, issue, params=None):
         raise ValueError(f"{issue}: {found[0]}")
 
 
-def check_docs(con):
+def check_docs(con, enhanced=False):
     bad(con, """
         SELECT doc_version_id FROM documents
         WHERE doc_version_id IS NULL OR title IS NULL OR title='' OR source_url IS NULL
@@ -71,12 +73,23 @@ def check_docs(con):
     """, "Invalid shared evidence")
     bad(con, "SELECT doc_version_id FROM documents GROUP BY 1 HAVING count(*)<>1 LIMIT 1",
         "Repeated evidence reference")
+    if enhanced:
+        bad(con, """
+            SELECT doc_version_id FROM documents WHERE len(semantic_keys) IS DISTINCT FROM len(input_parts)
+               OR len(event_keys) IS DISTINCT FROM len(input_parts)
+               OR len(usable_facts) IS DISTINCT FROM len(input_parts)
+               OR len(list_filter(semantic_keys,k->k IS NULL OR k=''))>0
+               OR len(list_filter(event_keys,k->k IS NULL OR k=''))>0
+               OR len(list_filter(usable_facts,v->v IS NULL))>0 LIMIT 1
+        """, "Semantic identity or usability metadata does not match evidence")
+    keys = "semantic_keys" if enhanced else "evidence_keys"
+    usable = "usable_facts" if enhanced else "list_transform(input_parts,p->true)"
     recurring = ", ".join(f"'{kind}'" for kind in sorted(RECURRING))
     con.execute(f"""
         CREATE TEMP TABLE doc AS
         SELECT doc_version_id, kind AS app_kind, scope, {SCOPES} AS coverage_bit, targets,
             issuer_id,instrument_id,lifetime_days,published_local_day,available_at,
-            provider,evidence_keys,version_group,topic,
+            provider,{keys} AS evidence_keys,{usable} AS usable_facts,fact_tokens,version_group,topic,
             lead(available_at) OVER editions AS next_available_at,
             lead(published_local_day) OVER editions AS next_published_day,
             lead(lifetime_days) OVER editions AS next_lifetime_days
@@ -90,7 +103,8 @@ def check_docs(con):
     """)
 
 
-def check_month(con, path, numeric_year, month):
+def check_month(con, path, numeric_year, month, enhanced=False):
+    limits = (BUDGET, BUDGET, ENHANCED_JOINT_CAP) if enhanced else (CAPS["news"][1], CAPS["announcement"][1], JOINT_CAP)
     read_view(con, "idx", path)
     read_view(con, "num_parts", numeric_year)
     month_start = date.fromisoformat(month + "-01")
@@ -114,7 +128,7 @@ def check_month(con, path, numeric_year, month):
            OR news_status NOT IN ('present','unavailable') OR (news_status='present')<>(len(news_refs)>0)
            OR announcement_status NOT IN ('present','unavailable') OR (announcement_status='present')<>(len(announcement_refs)>0)
         LIMIT 1
-    """, "Invalid condition, token budget, or selection array", [CAPS["news"][1], CAPS["announcement"][1], JOINT_CAP])
+    """, "Invalid condition, token budget, or selection array", limits)
     con.execute("""
         CREATE OR REPLACE TEMP TABLE reference_rows AS
         SELECT sample_id,instrument_id,issuer_id,local_trade_date,asof_utc,industry_key,
@@ -128,7 +142,8 @@ def check_month(con, path, numeric_year, month):
     con.execute("""
         CREATE OR REPLACE TEMP TABLE chosen AS
         SELECT r.sample_id, r.mode, r.docref, d.scope, d.coverage_bit, r.local_trade_date, d.published_local_day,
-               d.provider, unnest(list_transform(parts, i->list_extract(d.evidence_keys,i+1))) AS fkey
+               d.provider, unnest(list_transform(parts, i->list_extract(d.evidence_keys,i+1))) AS fkey,
+               unnest(list_transform(parts, i->list_extract(d.fact_tokens,i+1))) AS fact_tokens
         FROM reference_rows r JOIN doc d ON d.doc_version_id=r.docref
     """)
     con.execute("""
@@ -137,6 +152,10 @@ def check_month(con, path, numeric_year, month):
               SELECT 1 FROM chosen b WHERE b.sample_id=a.sample_id AND b.mode='announcement' AND b.fkey=a.fkey
         )) AS in_joint FROM chosen a
     """)
+    if enhanced:
+        bad(con, """
+            SELECT sample_id FROM chosen GROUP BY sample_id,fkey HAVING count(*)>1 LIMIT 1
+        """, "Repeated semantic material in the jointly selected input")
     bad(con, """
         WITH summary AS (
           SELECT sample_id, count_if(mode='news') AS n_facts, count_if(mode='announcement') AS a_facts,
@@ -162,6 +181,7 @@ def check_month(con, path, numeric_year, month):
           count_if(news_scope_bits>0) AS news_only,
           count_if(combined_news_scope_bits>0) AS news_in_joint,
           count_if(combined_news_scope_bits=8) AS only_macro_news_in_joint,
+          count_if(bit_count(combined_news_scope_bits)>1) AS multiple_news_scopes,
           count_if((combined_news_scope_bits>0) OR len(announcement_refs)>0) AS any_in_joint,
           count_if(company_news_7d) AS company_news_7d,
           sum(news_tokens+announcement_tokens) AS section_tokens_without_joint_dedup,
@@ -185,8 +205,17 @@ def check_month(con, path, numeric_year, month):
          FROM effective SEMI JOIN supervised USING(sample_id)
          WHERE mode='news' AND in_joint GROUP BY 1 ORDER BY 1
     """)
+    selected = counts(con, """
+        SELECT 'supervised_split' AS population, i.split AS phase, e.mode, e.scope,
+               count(*) AS facts, sum(e.fact_tokens) AS isolated_native_fact_tokens
+        FROM effective e JOIN qualified i USING(sample_id)
+        WHERE e.in_joint AND i.is_supervised GROUP BY ALL
+        UNION ALL
+        SELECT 'frozen', f.phase, e.mode, e.scope, count(*), sum(e.fact_tokens)
+        FROM effective e JOIN frozen_samples f USING(sample_id) WHERE e.in_joint GROUP BY ALL
+    """)
     n = con.execute("SELECT count(*) FROM idx").fetchone()[0]
-    return overall, frozen, providers, n
+    return overall, frozen, providers, selected, n
 
 
 def add_strata(total, rows, key):
@@ -219,21 +248,26 @@ def verify(numeric, text, view, scratch, *, pilot=False):
                     [str(view / "train.parquet"), str(view / "validation.parquet")])
     else:
         con.execute("CREATE TEMP TABLE frozen_samples (sample_id VARCHAR,phase VARCHAR)")
-    check_docs(con)
+    enhanced = start["config"].get("selection") == "cn-m3-joint-events.v2"
+    check_docs(con, enhanced)
     con.execute("CREATE TEMP TABLE chosen_news_docs (docref VARCHAR, provider VARCHAR)")
     overall = defaultdict(Counter)
     frozen = defaultdict(Counter)
     providers = defaultdict(Counter)
+    selected = defaultdict(Counter)
     months = {}
     exact = 0
     for path in sorted((text / "sample_text_index").glob("month=*/part.parquet")):
         month = path.parent.name.split("=")[1]
         named = numeric / "samples" / "market_id=CN" / f"year={month[:4]}" / "*.parquet"
-        aggregate, chosen, source, n = check_month(con, path, named, month)
+        aggregate, chosen, source, parts, n = check_month(con, path, named, month, enhanced)
         exact += n
         add_strata(overall, aggregate, "split")
         add_strata(frozen, chosen, "frozen")
         add_strata(providers, source, "provider")
+        for row in parts:
+            key = tuple(row[field] for field in ("population", "phase", "mode", "scope"))
+            selected[key].update(facts=row["facts"], isolated_native_fact_tokens=row["isolated_native_fact_tokens"])
         months[month] = {r["split"]: {k: v for k, v in r.items() if k != "split"} for r in aggregate}
         print(f"Verified {month}: {n:,} index rows, all selected evidence checked", flush=True)
     if exact != start["sample_count"]:
@@ -250,6 +284,10 @@ def verify(numeric, text, view, scratch, *, pilot=False):
         "sample_manifest_sha256": start["sample_manifest_sha256"], "numeric_manifest_sha256": start["numeric_manifest_sha256"],
         "eligibility": "all references checked for cutoff, vintage clock, issuer, instrument, historical industry and lifetime",
         "supervised_split": overall, "frozen": frozen, "month": months,
+        "selected_facts_and_token_mass": [
+            dict(population=population, phase=phase, mode=mode, scope=scope, **values)
+            for (population, phase, mode, scope), values in sorted(selected.items())
+        ],
         "source_sample_month_appearances": providers,
         "distinct_selected_news_documents_per_source": counts(con,
             "SELECT provider, count(DISTINCT docref) AS documents FROM chosen_news_docs GROUP BY 1 ORDER BY 1"),

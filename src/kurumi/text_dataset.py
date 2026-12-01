@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections import OrderedDict, defaultdict
 from dataclasses import dataclass
 from datetime import date
@@ -12,8 +13,17 @@ from pathlib import Path
 import pyarrow.dataset as ds
 
 from .numeric_loader import LoadedBatch, NumericDataset
-from .text_input import (ALL_CONDITIONS, BUDGET, COMPACT_TEXT_FORMAT, compact_evidence_applicable,
-                         fact_positions, nonduplicate_news_parts, render_evidence, text_condition)
+from .text_input import (
+    ALL_CONDITIONS,
+    BUDGET,
+    COMPACT_TEXT_FORMAT,
+    compact_evidence_applicable,
+    fact_positions,
+    material_keys,
+    nonduplicate_news_parts,
+    render_evidence,
+    text_condition,
+)
 
 INDEX_COLUMNS = (
     "sample_id", "instrument_id", "issuer_id", "local_trade_date", "asof_utc", "industry_key", "text_version", "news_refs",
@@ -33,11 +43,13 @@ class TextIndexMigration:
 
 
 class NumericTextDataset:
-    def __init__(self, numeric, directory, *, migration: TextIndexMigration | None = None, document_cache=8192):
+    def __init__(self, numeric, directory, *, migration: TextIndexMigration | None = None, document_cache=8192,
+                 _publisher_readback=False):
         self.directory = Path(directory).resolve()
         self.numeric = numeric if hasattr(numeric, "load_batch") else NumericDataset(numeric)
         self._manifest_path = self.directory / "manifest.json"
         self._publish_lock = self.directory.with_name(self.directory.name + ".publishing")
+        self._publisher_readback = _publisher_readback
         self._revision = self._stamp()
         self.manifest = json.loads(self._manifest_path.read_text(encoding="utf-8"))
         self.text_version = self.manifest["text_version"]
@@ -62,7 +74,9 @@ class NumericTextDataset:
 
     def _stamp(self):
         if self._publish_lock.exists():
-            raise RuntimeError("Text publication is in progress. Reopen the text dataset after it completes.")
+            owner = self._publish_lock.read_text(encoding="utf-8") if self._publisher_readback else None
+            if owner != str(os.getpid()):
+                raise RuntimeError("Text publication is in progress. Reopen the text dataset after it completes.")
         state = self._manifest_path.stat()
         return state.st_ino, state.st_size, state.st_mtime_ns
 
@@ -112,6 +126,8 @@ class NumericTextDataset:
             columns = DOC_COLUMNS + (EXCERPT_COLUMNS if self._has_excerpts else ())
             if self._compact:
                 columns = tuple(k for k in columns if k != "input_text") + COMPACT_DOC_COLUMNS
+                if "semantic_keys" in self.documents.schema.names:
+                    columns += ("semantic_keys", "usable_facts", "document_class")
             for document in self.documents.to_table(columns=list(columns), filter=predicate).to_pylist():
                 ref = document["doc_version_id"]
                 if ref in active:
@@ -176,12 +192,14 @@ class NumericTextDataset:
                              len(set(parts)) == len(parts) and
                              all(0 <= pos < len(row["input_parts"]) for pos in parts) and
                              compact_evidence_applicable(row, entry))
+                    if valid and "usable_facts" in row:
+                        valid = all(row["usable_facts"][pos] for pos in parts)
                 else:
                     valid = valid and bool(row["input_text"])
                 if row["kind"] != mode or not valid:
                     raise ValueError(f"Invalid as-of text reference {ref} for {entry['sample_id']}")
                 if mode == "announcement" and condition == "both" and self._has_excerpts:
-                    announcement_facts.update(row["evidence_keys"][i] for i in fact_positions(row, parts))
+                    announcement_facts.update(material_keys(row)[i] for i in fact_positions(row, parts))
                 if mode == "news" and condition == "both":
                     parts = nonduplicate_news_parts(row, parts, announcement_facts)
                 if parts is not None:

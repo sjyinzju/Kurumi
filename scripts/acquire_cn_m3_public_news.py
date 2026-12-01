@@ -50,6 +50,21 @@ ARCHIVES = {
         "https://www.ndrc.gov.cn/xwdt/xwfb/", "NDRC", r"/xwdt/xwfb/\d{6}/t\d{8}_\d+\.html",
         ".article .TRS_Editor, .TRS_Editor", ".article h2, .article h1, h2", ".article",
     ),
+    "ndrc-manufacturing": Archive(
+        "https://www.ndrc.gov.cn/fggz/cyfz/zcyfz/", "NDRC-industry",
+        r"/fggz/cyfz/zcyfz/\d{6}/t\d{8}_\d+(?:_ext)?\.html",
+        ".article .TRS_Editor, .TRS_Editor", ".article h2, .article h1, h2", ".article",
+    ),
+    "ndrc-services": Archive(
+        "https://www.ndrc.gov.cn/fggz/cyfz/fwyfz/", "NDRC-services",
+        r"/fggz/cyfz/fwyfz/\d{6}/t\d{8}_\d+(?:_ext)?\.html",
+        ".article .TRS_Editor, .TRS_Editor", ".article h2, .article h1, h2", ".article",
+    ),
+    "ndrc-logistics": Archive(
+        "https://www.ndrc.gov.cn/fggz/jjmy/ltyfz/", "NDRC-logistics",
+        r"/fggz/jjmy/ltyfz/\d{6}/t\d{8}_\d+(?:_ext)?\.html",
+        ".article .TRS_Editor, .TRS_Editor", ".article h2, .article h1, h2", ".article",
+    ),
     "csrc-briefings": Archive(
         "https://www.csrc.gov.cn/csrc/c100029/common_list.shtml", "CSRC",
         r"/csrc/c100029/c\d+/content\.shtml", ".detail .TRS_Editor, .TRS_Editor, #ContentBody",
