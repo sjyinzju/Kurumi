@@ -1,6 +1,7 @@
 """Model-facing text sections and research conditions shared by build and training."""
 
 BUDGET = 1024
+COMPACT_TEXT_FORMAT = "cn-m3-financial-facts.v1"
 TRAIN_CONDITIONS = {"G0": "none", "GN": "news", "GA": "announcement", "GNA": "both"}
 ALL_CONDITIONS = frozenset(TRAIN_CONDITIONS.values())
 
@@ -25,9 +26,29 @@ def section_text(modality, blocks):
 
 
 def render_evidence(document, parts=()):
-    if not parts:
+    if not parts and "input_text" in document:
         return document["input_text"]
-    return document["input_heading"] + "\n" + "\n".join(document["input_parts"][p] for p in parts)
+    return document["input_heading"] + "\n" + "\n".join(document["input_parts"][p] for p in (
+        parts or range(len(document["input_parts"]))
+    ))
+
+
+def compact_evidence_applicable(document, anchor):
+    age = (anchor["local_trade_date"] - document["published_local_day"]).days
+    if not (0 <= age < document["lifetime_days"] and document["available_at"] <= anchor["asof_utc"]):
+        return False
+    if document["scope"] == "company":
+        return (document["issuer_id"], document["instrument_id"]) == (
+            anchor["issuer_id"], anchor["instrument_id"])
+    if document["scope"] not in {"industry", "market", "macro", "other"}:
+        return False
+    targets = document["targets"]
+    if document["scope"] == "industry":
+        return anchor["industry_key"] is not None and anchor["industry_key"] in targets and "CN" not in targets
+    if document["scope"] in {"market", "macro"}:
+        return targets == ["CN"] and anchor["instrument_id"].startswith("CN-")
+    return ((anchor["instrument_id"].startswith("CN-") and "CN" in targets)
+            or (anchor["industry_key"] is not None and anchor["industry_key"] in targets))
 
 
 def fact_positions(document, parts=()):

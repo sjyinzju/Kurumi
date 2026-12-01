@@ -1,0 +1,159 @@
+"""Seal the accepted M3 candidate without carrying forward the raw-source library."""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+from pathlib import Path
+
+import duckdb
+import pyarrow.parquet as pq
+
+from kurumi.cn_m3_facts import compact_fact
+from kurumi.cn_text_facts import normal_literal
+from kurumi.cn_text_sources import file_hash, read_json, write_json
+from kurumi.text_input import COMPACT_TEXT_FORMAT
+
+
+def migration_receipt(candidate, legacy):
+    """Check every previously attributed model fact across the storage migration."""
+    con = duckdb.connect(config={"threads": "5", "memory_limit": "4GB"})
+    con.read_parquet(str(legacy / "documents/*/*.parquet")).create_view("previous")
+    con.read_parquet(str(candidate / "documents/*/*.parquet")).create_view("compact")
+    counts = con.execute("""
+        SELECT count(*) FILTER (WHERE len(a.evidence_keys)>0 AND a.evidence_issuer_id IS NOT NULL),
+               sum(len(a.evidence_keys)) FILTER (WHERE a.evidence_issuer_id IS NOT NULL)
+        FROM previous a
+    """).fetchone()
+    missing = con.execute("""
+        SELECT a.doc_version_id, a.title, a.kind, a.provider, a.source_url, ordinal, parts[ordinal] AS old_fact,
+               b.input_parts AS converted_parts
+        FROM (
+           SELECT doc_version_id,title,kind,provider,source_url,input_parts AS parts,
+                  unnest(evidence_keys) AS fact, generate_subscripts(evidence_keys,1) AS ordinal
+           FROM previous WHERE len(evidence_keys)>0 AND evidence_issuer_id IS NOT NULL
+        ) a
+        LEFT JOIN compact b USING(doc_version_id)
+        WHERE b.evidence_keys IS NULL OR NOT list_contains(b.evidence_keys,a.fact)
+    """).to_arrow_table().to_pylist()
+    lost, removed, collapsed = [], 0, 0
+    for row in missing:
+        if not (converted := compact_fact(row["old_fact"])):
+            removed += 1
+        elif normal_literal(converted) in {normal_literal(part) for part in row["converted_parts"] or ()}:
+            collapsed += 1
+        else:
+            lost.append(row)
+    con.close()
+    return {
+        "old_attributed_document_versions": counts[0],
+        "old_attributed_facts": counts[1],
+        "explicitly_removed_nonfinancial_passages": removed, "confirmed_exact_duplicate_passages": collapsed,
+        "untransferred_attributed_facts": len(lost),
+        "untransferred_examples": [{k: v for k, v in row.items() if k not in {"old_fact", "converted_parts"}}
+                                    for row in lost[:20]],
+    }
+
+
+def verify_evidence(candidate, legacy, coverage, semantic, native, migration):
+    m = read_json(candidate / "manifest.json")
+    digest = file_hash(candidate / "manifest.json")
+    if m["format"] != COMPACT_TEXT_FORMAT:
+        raise ValueError("Not a compact candidate")
+    if file_hash(legacy / "manifest.json") != m["legacy_manifest_sha256"]:
+        raise ValueError("The previous release changed before migration")
+    census = read_json(coverage)
+    review = read_json(semantic)
+    audit = read_json(native)
+    view = read_json(candidate / "training/frozen.json")
+    storage = read_json(migration)
+    if not census["compact_full_index_verified"] or (
+        census["manifest_sha256"], census["indexed_samples"]
+    ) != (digest, m["sample_count"]):
+        raise ValueError("Full structured alignment and source selection must match the candidate")
+    if review["manifest_sha256"] != digest or review["fixed_pairs"] != review["fixed_full_pairs"]:
+        raise ValueError("An incomplete or different fixed-review sample set")
+    benchmark = candidate / "fixed_reference.parquet"
+    if pq.ParquetFile(benchmark).metadata.num_rows != review["literal_and_supported_lower_bound"]["before"]["total"]:
+        raise ValueError("Original benchmark evidence was not transferred")
+    if view["status"] != "frozen" or view["text_manifest_sha256"] != digest or audit["sample_count"] != 63_000 or not (
+        audit["m2_encoded_baseline_equal"] and audit["labels_masks_weight_equal"]
+        and audit["all_conditions_keep_native_branches_and_readout"]
+    ):
+        raise ValueError("Missing actual full M2 V3 native encoding and label checks")
+    exported = candidate / "training/GNA.sqlite"
+    export = read_json(candidate / "training/GNA.export.json")
+    if (export["group"] != "GNA" or not export["m2_trainer_cache_validated"]
+            or not export["targets_weights_order_checked"] or export["sha256"] != file_hash(exported)):
+        raise ValueError("The bundled trainer view did not pass its audit")
+    if storage["untransferred_attributed_facts"]:
+        raise ValueError("Previously attributed useful facts are missing from the shared M3 library")
+    return m, digest, census, review, audit, storage
+
+
+def seal(candidate, legacy, coverage, semantic, native, migration):
+    manifest, digest, census, review, audit, storage = verify_evidence(
+        candidate, legacy, coverage, semantic, native, migration)
+    files = manifest["files"]
+    for name, path in (("coverage.json", coverage), ("quality.json", semantic), ("conversion.json", migration)):
+        target = candidate / name
+        if target.resolve() != path.resolve():
+            shutil.copyfile(path, target)
+        files[name] = {"sha256": file_hash(target), "bytes": target.stat().st_size}
+    benchmark = candidate / "fixed_reference.parquet"
+    files[benchmark.name] = {"sha256": file_hash(benchmark), "bytes": benchmark.stat().st_size}
+    identity = candidate / "identity_migration.json"
+    if identity.is_file():
+        files[identity.name] = {"sha256": file_hash(identity), "bytes": identity.stat().st_size}
+    for name in (
+        "train.parquet", "validation.parquet", "train_text.parquet", "validation_text.parquet", "frozen.json",
+        "native_token_counts.parquet", "native_audit.json", "GNA.sqlite", "GNA.training.json", "GNA.export.json",
+    ):
+        path = candidate / "training" / name
+        files["training/" + name] = {"sha256": file_hash(path), "bytes": path.stat().st_size}
+    splits = census["supervised_split"].values()
+    count = sum(p["samples"] for p in splits)
+    news = sum(p["news_in_joint"] for p in splits)
+    ann = sum(p["announcement"] for p in splits)
+    quality = review["literal_and_supported_lower_bound"].get("after", {})
+    manifest.update(
+        dataset_status="TEXT_READY", audited_candidate_manifest_sha256=digest,
+        modality_readiness={"news": "ready", "announcement": "ready"},
+        metrics=dict(samples=count, effective_news=news, announcement=ann,
+                     news_target_met=10 * news >= 9 * count,
+                     literal_financial_facts=quality.get("literal"),
+                     qualified_semantic_lower_bound=quality.get("semantic_lower_bound"),
+                     fixed_financial_facts=quality.get("total")),
+        native_frozen={"train_samples": 60_000, "validation_samples": 3_000, "m2_matched": True,
+                       "training_view": "training/frozen.json", "native_gna": "training/GNA.sqlite"},
+    )
+    write_json(candidate / "manifest.json", manifest)
+    return {
+        "text_version": manifest["text_version"], "manifest_sha256": file_hash(candidate / "manifest.json"),
+        "compact_full_index_verified": True, "migration_retained": storage["untransferred_attributed_facts"] == 0,
+        "native": {"numerics_choices_and_supervision_identical": audit["m2_encoded_baseline_equal"] and
+                   audit["labels_masks_weight_equal"] and audit["all_conditions_keep_native_branches_and_readout"]},
+        "news_coverage_minimum_met": manifest["metrics"]["news_target_met"],
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("candidate", "legacy", "migration"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--coverage", type=Path)
+    parser.add_argument("--semantic", type=Path)
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    if not args.migration.is_file():
+        write_json(args.migration, migration_receipt(args.candidate, args.legacy))
+    if args.output:
+        if args.coverage is None or args.semantic is None:
+            parser.error("Sealing requires verified coverage and a full fixed-fact review")
+        result = seal(args.candidate, args.legacy, args.coverage, args.semantic,
+                      args.candidate / "training/native_audit.json", args.migration)
+        write_json(args.output, result)
+
+
+if __name__ == "__main__":
+    main()

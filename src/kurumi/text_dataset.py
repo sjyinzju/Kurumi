@@ -12,8 +12,8 @@ from pathlib import Path
 import pyarrow.dataset as ds
 
 from .numeric_loader import LoadedBatch, NumericDataset
-from .text_input import (ALL_CONDITIONS, BUDGET, fact_positions, nonduplicate_news_parts, render_evidence,
-                         text_condition)
+from .text_input import (ALL_CONDITIONS, BUDGET, COMPACT_TEXT_FORMAT, compact_evidence_applicable,
+                         fact_positions, nonduplicate_news_parts, render_evidence, text_condition)
 
 INDEX_COLUMNS = (
     "sample_id", "instrument_id", "issuer_id", "local_trade_date", "asof_utc", "industry_key", "text_version", "news_refs",
@@ -22,6 +22,7 @@ INDEX_COLUMNS = (
 DOC_COLUMNS = ("doc_version_id", "available_at", "kind", "input_text")
 EXCERPT_COLUMNS = ("input_heading", "input_parts", "evidence_keys")
 PART_COLUMNS = ("news_parts", "announcement_parts")
+COMPACT_DOC_COLUMNS = ("scope", "issuer_id", "instrument_id", "published_local_day", "targets", "lifetime_days")
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,7 @@ class NumericTextDataset:
         self._revision = self._stamp()
         self.manifest = json.loads(self._manifest_path.read_text(encoding="utf-8"))
         self.text_version = self.manifest["text_version"]
+        self._compact = self.manifest.get("format") == COMPACT_TEXT_FORMAT
         if self.manifest["config"]["industry_profile"] != self.numeric.industry_profile:
             raise ValueError("Numeric and text industry profiles differ. Rebuild affected text references.")
         if self.numeric.dataset_version == self.manifest["numeric_version"]:
@@ -81,6 +83,8 @@ class NumericTextDataset:
             predicate = ((ds.field("month") == month) & ds.field("sample_id").isin([x[0] for x in pairs])
                          & ds.field("local_trade_date").isin(sorted({x[1] for x in pairs})))
             columns = [k for k in INDEX_COLUMNS if k != "text_version" or not self._has_excerpts]
+            if self._compact:
+                columns.remove("selection_hash")
             if self._has_excerpts:
                 columns.extend(PART_COLUMNS)
             for row in self.index.to_table(columns=columns, filter=predicate).to_pylist():
@@ -94,9 +98,10 @@ class NumericTextDataset:
         return rows
 
     def _document_rows(self, references):
+        references = tuple(dict.fromkeys(references))
         active = {}
         missing = defaultdict(list)
-        for ref in dict.fromkeys(references):
+        for ref in references:
             if ref in self.document_cache:
                 active[ref] = self.document_cache[ref]
                 self.document_cache.move_to_end(ref)
@@ -105,6 +110,8 @@ class NumericTextDataset:
         for year, keys in missing.items():
             predicate = (ds.field("year") == year) & ds.field("doc_version_id").isin(keys)
             columns = DOC_COLUMNS + (EXCERPT_COLUMNS if self._has_excerpts else ())
+            if self._compact:
+                columns = tuple(k for k in columns if k != "input_text") + COMPACT_DOC_COLUMNS
             for document in self.documents.to_table(columns=list(columns), filter=predicate).to_pylist():
                 ref = document["doc_version_id"]
                 if ref in active:
@@ -141,36 +148,46 @@ class NumericTextDataset:
                 raise ValueError(f"Industry assignment differs for {sample_id}; rebuild affected text index rows")
             if (entry["instrument_id"], entry["issuer_id"], entry["asof_utc"]) != expected:
                 raise ValueError(f"Identity or cutoff differs for {sample_id}; rebuild affected text index rows")
-            modalities = {}
-            announcement_facts = set()
-            if condition == "both" and self._has_excerpts:
-                for ref, parts in zip(entry["announcement_refs"], entry["announcement_parts"], strict=True):
-                    document = documents[ref]
-                    announcement_facts.update(document["evidence_keys"][i] for i in fact_positions(document, parts))
-            for mode, enabled in (("news", use_news), ("announcement", use_announcements)):
-                if not enabled:
-                    modalities[mode] = ()
-                    continue
-                if not 0 <= entry[mode + "_tokens"] <= BUDGET:
-                    raise ValueError(f"Text token budget exceeded for {sample_id}")
-                context = []
-                references = entry[mode + "_refs"]
-                for ref, parts in zip(references, entry.get(mode + "_parts", [()] * len(references)), strict=True):
-                    row = documents[ref]
-                    if row["kind"] != mode or not row["input_text"] or row["available_at"] is None or (
-                        row["available_at"] > asof
-                    ):
-                        raise ValueError(f"Invalid as-of text reference {ref} for {sample_id}")
-                    if mode == "news" and condition == "both":
-                        parts = nonduplicate_news_parts(row, parts, announcement_facts)
-                    if parts is not None:
-                        context.append(render_evidence(row, parts))
-                modalities[mode] = tuple(context)
-            xtext = {"news": modalities["news"], "announcements": modalities["announcement"]}
+            xtext = self.render_text(entry, documents, condition)
             attached.append(model_input | {"Xstate": model_input["Xstate"] | {"Xtext": xtext}})
             audit_rows.append(audit | {"text": {**entry, "text_condition": condition}})
         self._check_revision()
         return tuple(attached), tuple(audit_rows)
+
+    def render_text(self, entry, documents, condition):
+        """Render an already anchored index row with preloaded shared documents."""
+        if condition not in ALL_CONDITIONS:
+            raise ValueError(f"Unknown text condition {condition!r}")
+        groups = {"news": (), "announcements": ()}
+        announcement_facts = set()
+        for mode in ("announcement", "news"):
+            if condition not in (mode, "both"):
+                continue
+            if not 0 <= entry[mode + "_tokens"] <= BUDGET:
+                raise ValueError(f"Text token budget exceeded for {entry['sample_id']}")
+            context = []
+            references = entry[mode + "_refs"]
+            for ref, parts in zip(references, entry.get(mode + "_parts", [()] * len(references)), strict=True):
+                row = documents[ref]
+                valid = bool(row["available_at"] and row["available_at"] <= entry["asof_utc"])
+                if self._compact:
+                    valid = (valid and bool(parts) and bool(row["input_heading"]) and
+                             len(row["input_parts"]) == len(row["evidence_keys"]) and
+                             len(set(parts)) == len(parts) and
+                             all(0 <= pos < len(row["input_parts"]) for pos in parts) and
+                             compact_evidence_applicable(row, entry))
+                else:
+                    valid = valid and bool(row["input_text"])
+                if row["kind"] != mode or not valid:
+                    raise ValueError(f"Invalid as-of text reference {ref} for {entry['sample_id']}")
+                if mode == "announcement" and condition == "both" and self._has_excerpts:
+                    announcement_facts.update(row["evidence_keys"][i] for i in fact_positions(row, parts))
+                if mode == "news" and condition == "both":
+                    parts = nonduplicate_news_parts(row, parts, announcement_facts)
+                if parts is not None:
+                    context.append(render_evidence(row, parts))
+            groups["announcements" if mode == "announcement" else mode] = tuple(context)
+        return groups
 
     def load_batch(self, sample_ids, *, condition):
         ids = tuple(sample_ids)
@@ -199,5 +216,6 @@ class NumericTextDataset:
         if len(conditions) != 1:
             raise ValueError("One native batch requires one declared text condition")
         # The encoder also hashes the complete rendered request under this format namespace.
-        cache_revision = "cn-text-request.v1" if self._has_excerpts else self.text_version
+        cache_revision = (COMPACT_TEXT_FORMAT if self._compact else
+                          "cn-text-request.v1" if self._has_excerpts else self.text_version)
         return encoder.plan_batch(batch, cache=cache, text_version=cache_revision, text_condition=conditions.pop())

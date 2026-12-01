@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 
 from kurumi.cn_text_sources import file_hash, read_json, write_json
+from kurumi.text_input import COMPACT_TEXT_FORMAT
 
 
 def publish(staged, current, expected, verification):
@@ -22,9 +23,12 @@ def publish(staged, current, expected, verification):
     actual = file_hash(staged / "manifest.json")
     if report.get("text_version") != manifest["text_version"] or report.get("manifest_sha256") != actual:
         raise ValueError("Staged revision does not match its verification receipt")
-    if not report.get("native", {}).get("numerics_choices_and_supervision_identical") or not report.get(
-        "full_text_objects_verified"
-    ):
+    if manifest.get("format") == COMPACT_TEXT_FORMAT:
+        content_verified = (manifest.get("dataset_status") == "TEXT_READY" and
+                            report.get("compact_full_index_verified") and report.get("migration_retained"))
+    else:
+        content_verified = report.get("full_text_objects_verified")
+    if not report.get("native", {}).get("numerics_choices_and_supervision_identical") or not content_verified:
         raise ValueError("Full offline and training-entry verification required")
     retired = parent / (staged.name + ".replaced")
     if retired.exists() or retired.resolve().parent != parent:
@@ -51,6 +55,8 @@ def publish(staged, current, expected, verification):
             raise
     finally:
         lock.unlink()
+    if retired.resolve().parent != parent or retired.name != staged.name + ".replaced":
+        raise ValueError("Publication rollback directory escapes the text release root")
     shutil.rmtree(retired)
     return {"path": str(current), "text_version": manifest["text_version"], "manifest_sha256": actual}
 
