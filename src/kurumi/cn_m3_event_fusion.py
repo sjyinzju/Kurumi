@@ -15,10 +15,13 @@ from .text_input import render_evidence
 EVENT_FUSION_SELECTION = "cn-m3-event-fusion.v1"
 DATED_EVENT_FUSION_SELECTION = "cn-m3-event-fusion.v2"
 DETAIL_EVENT_FUSION_SELECTION = "cn-m3-event-fusion.v3"
-DATED_EVENT_FUSION_SELECTIONS = frozenset((DATED_EVENT_FUSION_SELECTION, DETAIL_EVENT_FUSION_SELECTION))
+SHARED_FINANCIAL_VALUES_SELECTION = "cn-m3-event-fusion.v4"
+DETAIL_EVENT_FUSION_SELECTIONS = frozenset((DETAIL_EVENT_FUSION_SELECTION, SHARED_FINANCIAL_VALUES_SELECTION))
+DATED_EVENT_FUSION_SELECTIONS = DETAIL_EVENT_FUSION_SELECTIONS | {DATED_EVENT_FUSION_SELECTION}
 EVENT_FUSION_SELECTIONS = DATED_EVENT_FUSION_SELECTIONS | {EVENT_FUSION_SELECTION}
 RETAIN_V1_COLUMN = "retain_v1_rendering"
 EVENT_DETAIL_COLUMN = "event_detail_fusion"
+SHARED_FINANCIAL_VALUES_COLUMN = "shared_financial_values"
 _CONTRACT = re.compile(r"(?:合同|订单)")
 _AWARD = re.compile(r"(?:签订|签署|订立|获得|获签|斩获|中标)")
 _REVISION_OR_INTENT = re.compile(r"修订|修正|更正|撤回|解除|终止|取消|未签|不签|拟签|意向|补充协议|框架协议")
@@ -143,13 +146,53 @@ def compact_event_part(text, *, dated=False):
     return _SAFE_PHRASE.sub(lambda m: _SAFE_PHRASES[m[0]], text)
 
 
-def event_parts(document, parts, *, dated=False):
+_EQUAL_REVENUE_ROWS = re.compile(
+    r"^(?:一、)?营业总收入\|(?P<cells>[+−\-\d.]+(?:\|[+−\-\d.]+)+)"
+    r"\n其中[:：]营业收入\|(?P=cells)$",
+    re.M,
+)
+
+
+def share_revenue_values(text):
+    """Keep both accounting roles with their shared cells in the original columns."""
+    return _EQUAL_REVENUE_ROWS.sub(r"营业总收入（其中营业收入同值）|\g<cells>", text)
+
+
+def monthly_industry_heading(document, positions):
+    if document.get("provider") != "NBS-industry-monthly-original":
+        return None
+    title, _, source = document["input_heading"].partition("\n")
+    sector, delimiter, covered = title.partition(" · ")
+    if not delimiter or source != f"国家统计局 · {document['published_local_day']}":
+        return None
+    period = statistical_period(covered)
+    if period and all(sector in part and statistical_period(part) == period
+                      for part in selected_text(document, positions)):
+        return source
+    return None
+
+
+def same_industry_release(first, other):
+    left, lpos, _ = first
+    right, rpos, _ = other
+    return bool(
+        left["scope"] == right["scope"] == "industry" and left["kind"] == right["kind"] == "news"
+        and not (left.get("is_update") or right.get("is_update"))
+        and left.get("source_url") and left["source_url"] == right.get("source_url")
+        and left["available_at"] == right["available_at"] and left.get("topic") == right.get("topic")
+        and (heading := monthly_industry_heading(left, lpos)) and heading == monthly_industry_heading(right, rpos)
+    )
+
+
+def event_parts(document, parts, *, dated=False, shared_values=False):
     rendered = []
     table = {}
     for part in parts:
         compact = compact_event_part(part, dated=dated)
-        lines = compact.split("\n")
         if "|" in compact and document.get("document_class") == "periodic":
+            if shared_values and document["kind"] == "announcement":
+                compact = share_revenue_values(compact)
+            lines = compact.split("\n")
             first = next((i for i, line in enumerate(lines) if _TABLE_ROW.match(line)), 0)
             if 0 < first <= 5 and "|" in "\n".join(lines[:first]):
                 header = tuple(lines[:first])
@@ -161,13 +204,15 @@ def event_parts(document, parts, *, dated=False):
     return reduce_repeated_context(document, rendered)
 
 
-def render_event_evidence(document, positions, *, dated=False, detail=False):
+def render_event_evidence(document, positions, *, dated=False, detail=False, shared_values=False):
     if not positions:
         return render_evidence(document, positions)
     if detail and (price_event := render_price_event(document, positions)):
         return price_event
-    parts = event_parts(document, selected_text(document, positions), dated=dated)
+    parts = event_parts(document, selected_text(document, positions), dated=dated, shared_values=shared_values)
     heading = document["input_heading"]
+    if shared_values and (source := monthly_industry_heading(document, positions)):
+        return source + "\n" + "\n".join(parts)
     if document["scope"] == "company" and document["kind"] == "news":
         name, delimiter, posted = heading.partition(" · ")
         if delimiter and parts[0].startswith(name) and len(name) >= 3:
@@ -374,15 +419,16 @@ def repeated_contract_value(text, signature, earlier_text):
     return text
 
 
-def render_bundle(bundle, *, dated=False, detail=False):
+def render_bundle(bundle, *, dated=False, detail=False, shared_values=False):
     if len(bundle) == 1:
         document, positions, _ = bundle[0]
-        return render_event_evidence(document, positions, dated=dated, detail=detail)
+        return render_event_evidence(document, positions, dated=dated, detail=detail, shared_values=shared_values)
     ordered = sorted(bundle, key=lambda row: (
         row[0]["available_at"], row[0]["kind"] != "news", row[0]["doc_version_id"],
     ))
-    anchor, _, signature = ordered[0]
-    heading = anchor["input_heading"]
+    anchor, anchor_positions, signature = ordered[0]
+    heading = monthly_industry_heading(anchor, anchor_positions) if shared_values else None
+    heading = heading or anchor["input_heading"]
     is_contract = signature is not None and signature[0] == "contract"
     name = next((d["input_heading"].split(" · ", 1)[0] for d, _, _ in ordered if d["kind"] == "news"), "")
     parts, text_blocks = [], []
@@ -404,7 +450,7 @@ def render_bundle(bundle, *, dated=False, detail=False):
         if document["kind"] != anchor["kind"] and not is_contract:
             # Earnings numbers require their original report title and period.
             text_blocks.append(document["title"])
-        rendered = event_parts(document, short, dated=dated)
+        rendered = event_parts(document, short, dated=dated, shared_values=shared_values)
         if dated:
             for part in rendered:
                 clauses = []
@@ -423,7 +469,7 @@ def render_bundle(bundle, *, dated=False, detail=False):
     return heading + "\n" + "\n".join(text_blocks)
 
 
-def fuse_sections(news, announcements, *, cross_day=False, detail=False):
+def fuse_sections(news, announcements, *, cross_day=False, detail=False, shared_values=False):
     """Return both text sections from selected, already validated evidence ordinals."""
     bundles = []
     by_publication_day = {}
@@ -437,9 +483,11 @@ def fuse_sections(news, announcements, *, cross_day=False, detail=False):
                       for bundle in by_publication_day.get((scope, day + timedelta(days=offset)), ()))
         for bundle in candidates:
             anchor = bundle[0]
-            if compatible((anchor[0], anchor[2]), (document, signature), cross_day=cross_day) and all(
-                compatible_members(member, row, cross_day=cross_day) for member in bundle[1:]
-            ):
+            if ((shared_values and same_industry_release(anchor, row)) or
+                compatible((anchor[0], anchor[2]), (document, signature), cross_day=cross_day)) and all(
+                    (shared_values and same_industry_release(member, row)) or
+                    compatible_members(member, row, cross_day=cross_day) for member in bundle[1:]
+                ):
                 bundle.append(row)
                 break
         else:
@@ -450,5 +498,5 @@ def fuse_sections(news, announcements, *, cross_day=False, detail=False):
     out_news, out_announcements = [], []
     for bundle in bundles:
         sink = out_news if any(d["kind"] == "news" for d, _, _ in bundle) else out_announcements
-        sink.append(render_bundle(bundle, dated=cross_day, detail=detail))
+        sink.append(render_bundle(bundle, dated=cross_day, detail=detail, shared_values=shared_values))
     return {"news": tuple(out_news), "announcements": tuple(out_announcements)}

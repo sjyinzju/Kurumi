@@ -150,3 +150,44 @@ def test_event_detail_reuses_a_proven_contract_amount_and_preserves_the_conditio
     assert "预计两年内交付" in compact
     assert "收入确认取决于客户验收" in compact
     assert "公告 · 2023-01-04" in compact
+
+
+
+def test_shared_revenue_values_keep_two_accounting_roles_and_column_periods():
+    table = (
+        "单位：元\n项目|本期金额|上期金额\n"
+        "一、营业总收入|299,999,843.20|-39,280,200.01\n"
+        "其中：营业收入|299,999,843.20|-39,280,200.01\n"
+        "一、营业总收入|82|20\n其中：营业收入|80|20"
+    )
+    filing = evidence(1, "某公司2022年年度报告", table, kind="announcement")
+    filing[0]["document_class"] = "periodic"
+    original = fuse_sections((), [filing], cross_day=True, detail=True)["announcements"][0]
+    compact = fuse_sections((), [filing], cross_day=True, detail=True, shared_values=True)["announcements"][0]
+    assert original.count("299999843.2") == 2
+    assert "金额|本期|上期" in compact
+    assert "营业总收入（其中营业收入同值）|299999843.2|-39280200.01" in compact
+    assert "一、营业总收入|82|20\n其中：营业收入|80|20" in compact
+    assert set(numeric_marks(original)) == set(numeric_marks(compact))
+
+    filing[0]["document_class"] = "event"
+    assert "其中营业收入同值" not in fuse_sections((), [filing], cross_day=True, shared_values=True)["announcements"][0]
+
+
+def test_monthly_industry_fusion_shares_only_the_same_original_release():
+    def measurement(ref, sector, rates, *, hour=2):
+        row, positions = evidence(ref, f"{sector} · 2022年12月工业出厂价", f"2022年12月全国{sector}出厂价格{rates}。",
+                                  hour=hour)
+        row.update(scope="industry", provider="NBS-industry-monthly-original", issuer_id=None,
+                   topic="industry_price", source_url="https://example.com/january-release", targets=[str(ref)])
+        row["input_heading"] = row["title"] + "\n国家统计局 · 2023-01-04"
+        return row, positions
+
+    coal = measurement(1, "煤炭开采和洗选业", "环比0.8%，同比-2.7%")
+    metals = measurement(2, "黑色金属矿采选业", "环比1.1%，同比-6.7%")
+    later = measurement(3, "石油和天然气开采业", "环比-8.3%，同比14.4%", hour=3)
+    groups = fuse_sections([coal, metals, later], (), cross_day=True, detail=True, shared_values=True)["news"]
+    assert len(groups) == 2 and groups[0].count("国家统计局") == 1
+    assert "煤炭开采和洗选业出厂价格环比0.8%，同比-2.7%" in groups[0]
+    assert "黑色金属矿采选业出厂价格环比1.1%，同比-6.7%" in groups[0]
+    assert "石油和天然气开采业" in groups[1]

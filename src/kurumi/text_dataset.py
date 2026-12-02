@@ -57,15 +57,18 @@ class NumericTextDataset:
         self._compact = self.manifest.get("format") == COMPACT_TEXT_FORMAT
         from .cn_m3_event_fusion import (
             DATED_EVENT_FUSION_SELECTIONS,
-            DETAIL_EVENT_FUSION_SELECTION,
+            DETAIL_EVENT_FUSION_SELECTIONS,
             EVENT_DETAIL_COLUMN,
             EVENT_FUSION_SELECTIONS,
             RETAIN_V1_COLUMN,
+            SHARED_FINANCIAL_VALUES_COLUMN,
+            SHARED_FINANCIAL_VALUES_SELECTION,
         )
         selection = self.manifest["config"].get("selection")
         self._event_fusion = self._compact and selection in EVENT_FUSION_SELECTIONS
         self._cross_day_fusion = self._compact and selection in DATED_EVENT_FUSION_SELECTIONS
-        self._detail_fusion = self._compact and selection == DETAIL_EVENT_FUSION_SELECTION
+        self._detail_fusion = self._compact and selection in DETAIL_EVENT_FUSION_SELECTIONS
+        self._share_financial_values = self._compact and selection == SHARED_FINANCIAL_VALUES_SELECTION
         self._observed_industries = observed_industry_file(self.directory, self.manifest) if self._compact else None
         if self.manifest["config"]["industry_profile"] != self.numeric.industry_profile:
             raise ValueError("Numeric and text industry profiles differ. Rebuild affected text references.")
@@ -81,6 +84,8 @@ class NumericTextDataset:
         self._prior_rendering = self._cross_day_fusion and RETAIN_V1_COLUMN in self.index.schema.names
         if self._detail_fusion and EVENT_DETAIL_COLUMN not in self.index.schema.names:
             raise ValueError("Event detail selection is missing from the compact release")
+        if self._share_financial_values and SHARED_FINANCIAL_VALUES_COLUMN not in self.index.schema.names:
+            raise ValueError("Shared financial value selection is missing from the compact release")
         self._has_excerpts = all(k in self.index.schema.names for k in PART_COLUMNS)
         if self._observed_industries and (not self._observed_industries.is_file() or
                                           OBSERVED_INDUSTRY_COLUMN not in self.index.schema.names):
@@ -128,6 +133,9 @@ class NumericTextDataset:
             if self._detail_fusion:
                 from .cn_m3_event_fusion import EVENT_DETAIL_COLUMN
                 columns.append(EVENT_DETAIL_COLUMN)
+            if self._share_financial_values:
+                from .cn_m3_event_fusion import SHARED_FINANCIAL_VALUES_COLUMN
+                columns.append(SHARED_FINANCIAL_VALUES_COLUMN)
             for row in self.index.to_table(columns=columns, filter=predicate).to_pylist():
                 key = row["sample_id"]
                 if key in rows or row.get("text_version", self.text_version) != self.text_version:
@@ -242,10 +250,14 @@ class NumericTextDataset:
                         context.append(render_evidence(row, parts))
             groups["announcements" if mode == "announcement" else mode] = tuple(context)
         if fusion:
-            from .cn_m3_event_fusion import EVENT_DETAIL_COLUMN, RETAIN_V1_COLUMN, fuse_sections
+            from .cn_m3_event_fusion import (
+                EVENT_DETAIL_COLUMN, RETAIN_V1_COLUMN, SHARED_FINANCIAL_VALUES_COLUMN, fuse_sections,
+            )
             return fuse_sections(evidence["news"], evidence["announcement"],
                                  cross_day=getattr(self, "_cross_day_fusion", False) and not entry.get(RETAIN_V1_COLUMN),
-                                 detail=getattr(self, "_detail_fusion", False) and bool(entry.get(EVENT_DETAIL_COLUMN)))
+                                 detail=getattr(self, "_detail_fusion", False) and bool(entry.get(EVENT_DETAIL_COLUMN)),
+                                 shared_values=(getattr(self, "_share_financial_values", False)
+                                                and bool(entry.get(SHARED_FINANCIAL_VALUES_COLUMN))))
         return groups
 
     def load_batch(self, sample_ids, *, condition):
