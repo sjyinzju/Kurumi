@@ -762,10 +762,10 @@ class DatedSelection(EnhancedSelection):
             primary = publisher in {"NBS", "PBC", "NDRC", "MOF-trade", "NDRC-industry", "NBS-industry-original"}
             for i in selected:
                 text = doc["input_parts"][i]
-                if RELEVANT_DETAIL.search(text) or BACKGROUND_PROTECTION.search(text + heading):
+                if (RELEVANT_DETAIL.search(text) or BACKGROUND_PROTECTION.search(text + heading)
+                        or CONCRETE_DETAIL.search(SOURCE_DATE.sub("", text) + heading)):
                     continue
-                comment = (not CONCRETE_DETAIL.search(SOURCE_DATE.sub("", text) + heading)
-                           and BACKGROUND_VIEW.search(text))
+                comment = bool(BACKGROUND_VIEW.search(text))
                 background = (not primary and doc["fact_scores"][i] <= 17 and (repeated or scopes[scope] >= 3))
                 if comment or background:
                     returned = doc["fact_tokens"][i] + 2 + (doc["heading_tokens"] + 2 if len(selected) == 1 else 0)
