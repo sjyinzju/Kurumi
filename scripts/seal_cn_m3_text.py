@@ -108,6 +108,30 @@ def compact_migration_receipt(candidate, legacy):
     }
 
 
+def native_capacity(previous, candidate):
+    """Compare all original encoder requests under the unchanged cohort contract."""
+    with duckdb.connect(config={"threads": "2", "memory_limit": "1GB"}) as con:
+        for name, root in (("previous", previous), ("candidate", candidate)):
+            path = root / "training" / "native_token_counts.parquet"
+            con.read_parquet(str(path)).create_view(name)
+            if con.sql(f"""
+                SELECT count(*),count(DISTINCT sample_id),count(G0),count(GNA) FROM {name}
+            """).fetchone() != (63_000,) * 4:
+                raise ValueError("The native comparison requires the same unique 63,000 samples")
+        cursor = con.sql("""
+            SELECT p.split,count(*) AS originals,count_if(p.G0<>c.G0 OR p.split<>c.split) AS changes,
+                   count_if(c.GNA>p.GNA) AS longer_joint_rows,max(c.GNA-p.GNA) AS maximum_growth,
+                   sum(p.GNA) AS prior_tokens,sum(c.GNA) AS new_tokens,
+                   sum(p.GNA-p.G0) AS prior_text_tokens,sum(c.GNA-c.G0) AS new_text_tokens
+            FROM previous p JOIN candidate c USING(sample_id) GROUP BY 1 ORDER BY 1
+        """)
+        names = [field[0] for field in cursor.description]
+        rows = [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+    if {r["split"]: r["originals"] for r in rows} != {"train": 60_000, "validation": 3_000}:
+        raise ValueError("The compared native sample IDs or cohorts changed")
+    return rows
+
+
 def verify_evidence(candidate, legacy, coverage, semantic, native, migration):
     m = read_json(candidate / "manifest.json")
     digest = file_hash(candidate / "manifest.json")
@@ -152,7 +176,22 @@ def verify_evidence(candidate, legacy, coverage, semantic, native, migration):
         fusion = read_json(candidate / "event_fusion_audit.json")
         capacity = fusion["native_capacity"]
         if (fusion["candidate"] != digest or sum(row["originals"] for row in capacity) != 63_000
-                or any(r["changes"] or r["longer_joint_rows"] for r in capacity)):
+                or any(r["changes"] for r in capacity)):
+            raise ValueError("The frozen event audit differs from these original samples")
+        if m.get("frozen_native_budget") == "cohort_tokens.v1":
+            proof = read_json(candidate / "frozen_text_budget_reallocation.json")
+            actual = native_capacity(legacy, candidate)
+            native_files = {"train.parquet", "validation.parquet", "train_text.parquet", "validation_text.parquet",
+                            "native_token_counts.parquet", "native_audit.json"}
+            if (proof["reference_manifest_sha256"] != file_hash(legacy / "manifest.json")
+                    or proof["candidate_manifest_sha256"] != digest or capacity != actual
+                    or not proof["exact_requests_match_audited_source"] or set(proof["native_files"]) != native_files
+                    or any(file_hash(candidate / "training" / name) != proof["native_files"][name]
+                           for name in native_files)
+                    or any(r["changes"] or r["new_tokens"] > r["prior_tokens"]
+                           or r["maximum_growth"] > proof["maximum_per_sample_growth"] for r in actual)):
+                raise ValueError("The reallocated native requests exceed the verified cohort or per-sample cap")
+        elif any(r["longer_joint_rows"] for r in capacity):
             raise ValueError("The frozen event inputs exceed the compared native sample budgets")
     return m, digest, census, review, audit, storage
 
@@ -166,6 +205,9 @@ def seal(candidate, legacy, coverage, semantic, native, migration):
         if target.resolve() != path.resolve():
             shutil.copyfile(path, target)
         files[name] = {"sha256": file_hash(target), "bytes": target.stat().st_size}
+    if manifest.get("frozen_native_budget") == "cohort_tokens.v1":
+        budget_proof = candidate / "frozen_text_budget_reallocation.json"
+        files[budget_proof.name] = {"sha256": file_hash(budget_proof), "bytes": budget_proof.stat().st_size}
     benchmark = candidate / "fixed_reference.parquet"
     files[benchmark.name] = {"sha256": file_hash(benchmark), "bytes": benchmark.stat().st_size}
     identity = candidate / "identity_migration.json"
