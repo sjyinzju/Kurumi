@@ -1,0 +1,49 @@
+{
+  "stage": "m3",
+  "dataset": {
+    "release": "cn-m3-train60-407d188b8e0d148a",
+    "data_archive_sha256": "a1f571bb65167341592ac35c2b06b08c354cdeb22492a3e600171e870be81f84",
+    "view_sha256": "6bd80cb1e02c446c48698339afa489d856934fcd9aa862fe6e86b68c67afcb9b",
+    "recipe_sha256": "ff5f9aaee5a66bae37a9fcc64cbc034953bfff64d959a2e2d74a5c2deee93d0a",
+    "effective_tokens": 234723358
+  },
+  "distributed": {
+    "backend": "nccl",
+    "strategy": "fsdp2",
+    "world_size": 4,
+    "decoder_reshard_after_forward": true
+  },
+  "optimization": {
+    "epochs": 1,
+    "global_originals_per_update": 8,
+    "originals_per_rank_per_microstep": 2,
+    "gradient_accumulation_steps": 1,
+    "lora_lr": 0.00005,
+    "readout_lr": 0.000005,
+    "warmup_fraction": 0.03,
+    "total_updates": 7500,
+    "stage_updates": [2500, 4800, 7500]
+  },
+  "precision": {
+    "base": "bfloat16",
+    "lora_master": "float32",
+    "readout": "float32",
+    "reduce": "float32",
+    "loss": "float32"
+  },
+  "performance": {
+    "pack_tokens": 8960,
+    "original_max_tokens": 5200,
+    "recompute_candidates_keep_every": [0, 2],
+    "selected_keep_every": 0,
+    "minimum_free_vram_gib": 3,
+    "cpu_parameter_offload": false,
+    "optimizer_offload": false,
+    "full_model_compile": false
+  },
+  "persistence": {
+    "checkpoint_seconds": 3600,
+    "hf_repo_id": "sjyinzju/Kurumi-Research",
+    "hf_branch": "m3"
+  }
+}

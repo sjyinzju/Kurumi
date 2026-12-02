@@ -19,6 +19,7 @@ from urllib.request import getproxies
 
 from m2_hf_artifacts import now
 
+ALLOWED_HOSTS = {"huggingface.co", "hf.co"}
 ALLOWED_SUFFIXES = (".huggingface.co", ".hf.co", ".xethub.hf.co")
 SLOTS = threading.BoundedSemaphore(64)
 
@@ -63,7 +64,7 @@ def connect_target(channel, auth):
                         b'Proxy-Authenticate: Basic realm="Kurumi HF"\r\nContent-Length: 0\r\n\r\n')
         return None
     if (method != "CONNECT" or protocol not in {"HTTP/1.0", "HTTP/1.1"} or port != "443"
-            or not (hostname in {"huggingface.co", "hf.co"} or hostname.endswith(ALLOWED_SUFFIXES))):
+            or not (hostname in ALLOWED_HOSTS or hostname.endswith(ALLOWED_SUFFIXES))):
         channel.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
         return None
     return hostname, remainder

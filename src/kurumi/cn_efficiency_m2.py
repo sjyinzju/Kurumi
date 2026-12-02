@@ -46,8 +46,11 @@ def export_frozen_m2(folder, run_id, identity, update, adapters, readout, score)
         path.chmod(0o444)
         ref["path"] = path.name
     manifest = folder / "manifest.json"
+    stage = identity.get("execution", {}).get("stage", "m2")
+    if stage not in ("m2", "m3"):
+        raise ValueError(f"Unsupported frozen checkpoint stage: {stage}")
     write_json(manifest, {
-        "state": "FROZEN", "artifact_kind": "kurumi-cn-m2", "checkpoint": _checkpoint_id(update),
+        "state": "FROZEN", "artifact_kind": f"kurumi-cn-{stage}", "checkpoint": _checkpoint_id(update),
         "update": update, "train_run_id": run_id, "identity": identity,
         "config": identity["config"], "weights": weights, "mounted_modules": sorted(adapters),
         "readout_soft_cap": readout.cap, "original_weighted_score": score,
@@ -56,13 +59,13 @@ def export_frozen_m2(folder, run_id, identity, update, adapters, readout, score)
     return manifest
 
 
-def load_frozen_m2(base_dir, provenance, manifest, device):
+def load_frozen_m2(base_dir, provenance, manifest, device, *, stage="m2"):
     from .cn_efficiency_train import native_source_hashes
     from .m1_model import frozen_identity, load_frozen
 
     frozen = frozen_identity(manifest)
-    if frozen.get("artifact_kind") != "kurumi-cn-m2":
-        raise ValueError("Expected a frozen numeric M2 manifest")
+    if stage not in ("m2", "m3") or frozen.get("artifact_kind") != f"kurumi-cn-{stage}":
+        raise ValueError(f"Expected a frozen {stage} manifest")
     identity = frozen["identity"]
     cfg = frozen["config"]
     base_dir = Path(base_dir)

@@ -55,6 +55,7 @@ def main():
     if gradient_check not in args.gradient_log.read_text():
         raise ValueError("Four-rank loss normalization and clipping check is missing")
     execution = read(args.execution)
+    is_m3 = execution["stage"] == "m3"
     profiles = []
     for keep in execution["performance"]["recompute_candidates_keep_every"]:
         path = args.profiles / f"keep-{keep}" / "profile.json"
@@ -76,12 +77,35 @@ def main():
     if not eligible:
         raise ValueError("No correct profile retained the required A100 headroom")
     selected = max(eligible, key=lambda record: record["effective_tokens_per_second"])
-    probe = compare_probe(args.profiles, read(args.gb10_reference))
+    decision = {}
+    if is_m3:
+        baseline = profiles[0]["measurement"]
+        speedup = selected["effective_tokens_per_second"] / baseline["effective_tokens_per_second"]
+        if speedup < 1.03:
+            selected = baseline
+        probe = read(args.profiles / "keep-0" / "provenance" / "m1-probe.json")
+        if not probe["passed"] or probe["plan_sha256"] != read(args.gb10_reference)["plan_sha256"]:
+            raise ValueError("The timed M3 profile lacks the independent M1 comparison")
+        isolation = read(args.profiles / "keep-0" / "provenance" / "pack-isolation.json")
+        if not isolation["passed"]:
+            raise ValueError("The two longest M3 originals did not pass packed/unpacked equivalence")
+        decision = {
+            "accepted_execution": execution,
+            "best_observed_throughput_ratio_to_baseline": speedup,
+            "minimum_speedup_to_change_baseline": 1.03,
+            "pack_isolation": isolation,
+        }
+    else:
+        probe = compare_probe(args.profiles, read(args.gb10_reference))
     execution["performance"]["selected_keep_every"] = selected["keep_every"]
     publish(args.evidence, {
         "run_id": args.profiles.name, "selected_keep_every": selected["keep_every"], "selected": selected,
         "profiles": profiles, "m1_probe": probe, "distributed_gradient_check": True,
-        "pure_training_eta_hours": 171_897_552 / selected["effective_tokens_per_second"] / 3600,
+        "pure_training_eta_hours": (
+            execution.get("dataset", {}).get("effective_tokens", 171_897_552)
+            / selected["effective_tokens_per_second"] / 3600
+        ),
+        **decision,
     })
     publish(args.execution, execution)
 
