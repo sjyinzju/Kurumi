@@ -42,26 +42,16 @@ G0 和 GNA 保留无文本推理诊断。M3 冻结视图复用 M2 V3 的 60,000 
 
 GA 和 GN 各自渲染本组可见事实。联合输入允许将两侧属于同一事件的事实合入一个段落，新闻与公告的贡献依据入选证据引用计算。冻结版为联合输入保存独立的新闻和公告渲染列。相同事实压缩与事件细节统计固定样本和原生 tokenizer 后比较，覆盖率依正式时点索引实际引用计算。
 
-## 本机读取与生成训练迁移包
+## 启动当前训练包
 
-从新闻公告分支运行。使用安装在本机的 Karpo 原生源码及 CPU 依赖。
+本机正式迁移包为 **E:/Kurumi/data/kurumi-m3-train-60k-ready.tar.gz**。解包后按 README 安装依赖，并使用原基座、权重来源清单及已封存的 M1 epoch 1 清单。
 
-~~~powershell
-$pythonM3 = 'E:/quant/.venv/Scripts/python.exe'
-$textM3 = 'E:/Kurumi/artifacts/cn-text/round2/releases/cn-text-ecb74813f733f84b62389770'
-$numericM3 = 'E:/QuantData/numeric/cn-612cc6625177eb8619e452f4f1de659a6177c0c449deb0c721c38b6f020172e3'
-$m2M3 = 'E:/Kurumi/artifacts/m2/m2-v3-60k-ready'
-$poolM3 = 'E:/Kurumi/artifacts/cn-efficiency-v3/final/pool'
-$tokenizerM3 = 'E:/Kurumi/artifacts/karpo-b8e6fd7'
-$env:PYTHONPATH = "$PWD/src;E:/Kurumi/artifacts/cn-text/runtime;E:/Kurumi/artifacts/karpo-runtime;E:/Kurumi/artifacts/efficiency-runtime;E:/Kurumi/reference/karpo-decision/src"
-$env:TOKENIZERS_PARALLELISM = 'false'
-$env:OMP_NUM_THREADS = '1'
-$argsM3 = @('--numeric', $numericM3, '--text', $textM3, '--m2', $m2M3,
-    '--pool', $poolM3, '--tokenizer', $tokenizerM3, '--output', "$textM3/training")
-& $pythonM3 scripts/prepare_cn_m3_view.py @argsM3 --export-group GN --export-to 'E:/Kurumi/artifacts/cn-text/exports'
+~~~bash
+sha256sum -c SHA256SUMS
+bash scripts/run_training.sh "$BASE_MODEL" "$BASE_PROVENANCE" "$M1_MANIFEST" "$RUN_DIR"
 ~~~
 
-正式视图随包提供 GNA 的 SQLite 和训练配置。可按需生成其他研究组的 SQLite。迁移到 GPU 训练机时使用选定组的 SQLite、配套配置及既有模型依赖。完整文本库用于检索和构造新视图。
+包内 SQLite 是已验证的 GNA 原生训练视图。其他实验组可使用对应的文本列与原样本另行构建。来源证据库位于 E:/Kurumi/data/cn-m3-source-evidence。
 
 公开来源正文可通过 scripts/acquire_cn_m3_public_news.py 和 scripts/acquire_cn_m3_cnfin_gaps.py 定向采集。cn_m3_facts 从已验证出版日的正文提取事实，cn_m3_qualify 按经济关系复核，cn_m3_enhance 迁移并压缩共享事实库，cn_m3_text_index 根据结构化时点重建索引。生成月索引前核对数值数据及共享事实分片。发布前运行 verify_cn_m3_text.py、review_cn_m3_enhancement.py、measure_cn_m3_events.py 和 seal_cn_m3_text.py。研究语料和训练包按来源使用范围留在本机。
 
