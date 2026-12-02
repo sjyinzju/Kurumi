@@ -22,6 +22,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from .cn_m3_context import CONTEXT_FORMAT
 from .cn_m3_event_fusion import (
     DATED_EVENT_FUSION_SELECTION,
     DATED_EVENT_FUSION_SELECTIONS,
@@ -517,14 +518,14 @@ class EnhancedSelection(M3Selection):
         return tuple(frontier)
 
     @lru_cache(maxsize=20_000)
-    def section(self, mode, references, parts, *, detail=False, shared_values=False):
+    def section(self, mode, references, parts, *, detail=False, shared_values=False, compact_context=False):
         if not references:
             return 0
         evidence = tuple((self.docs[ref], positions) for ref, positions in zip(references, parts, strict=True))
         if self.event_fusion:
             news, announcements = (evidence, ()) if mode == "news" else ((), evidence)
             groups = fuse_sections(news, announcements, cross_day=self.cross_day_fusion,
-                                   detail=detail, shared_values=shared_values)
+                                   detail=detail, shared_values=shared_values, compact_context=compact_context)
             blocks = groups["news" if mode == "news" else "announcements"]
         else:
             blocks = [render_evidence(d, positions) for d, positions in evidence]
@@ -682,29 +683,34 @@ class DatedSelection(EnhancedSelection):
 
     event_fusion = True
     cross_day_fusion = True
+    compact_context = False
+    previous_compact_context = False
 
     def evidence(self, references, parts):
         return tuple((self.docs[ref], ids) for ref, ids in zip(references, parts, strict=True))
 
     @lru_cache(maxsize=20_000)
-    def prices(self, news, nparts, announcements, aparts, dated, detail=False, shared_values=False):
+    def prices(self, news, nparts, announcements, aparts, dated, detail=False, shared_values=False,
+               *, compact_context=False):
         news = self.evidence(news, nparts)
         announcements = self.evidence(announcements, aparts)
         ann_keys = {material_keys(d)[i] for d, parts in announcements for i in fact_positions(d, parts)}
         combined_news = tuple((d, kept) for d, parts in news
                               if (kept := nonduplicate_news_parts(d, parts, ann_keys)) is not None)
-        both = fuse_sections(combined_news, announcements, cross_day=dated, detail=detail, shared_values=shared_values)
+        both = fuse_sections(combined_news, announcements, cross_day=dated, detail=detail,
+                             shared_values=shared_values, compact_context=compact_context)
         sections = [section_text(mode, both[key]) for mode, key in (
             ("news", "news"), ("announcement", "announcements"),
         ) if both[key]]
         joint = self.budget.count("\n\n" + "\n\n".join(sections)) if sections else 0
         if dated:
             n = self.section("news", tuple(d["doc_version_id"] for d, _ in news), nparts,
-                             detail=detail, shared_values=shared_values)
+                             detail=detail, shared_values=shared_values, compact_context=compact_context)
             a = self.section("announcement", tuple(d["doc_version_id"] for d, _ in announcements), aparts,
-                             detail=detail, shared_values=shared_values)
+                             detail=detail, shared_values=shared_values, compact_context=compact_context)
         else:
-            separate = (fuse_sections(news, ())["news"], fuse_sections((), announcements)["announcements"])
+            separate = (fuse_sections(news, (), compact_context=compact_context)["news"],
+                        fuse_sections((), announcements, compact_context=compact_context)["announcements"])
             n, a = [self.budget.count(section_text(mode, blocks)) if blocks else 0
                     for mode, blocks in zip(("news", "announcement"), separate, strict=True)]
         return joint, n, a
@@ -726,23 +732,24 @@ class DatedSelection(EnhancedSelection):
         original = (*self.result_parts(old_news), *self.result_parts(old_ann))
         previous_dated = sample["previous_dated"]
         capacity = self.prices(*original, previous_dated, sample.get("previous_detail", False),
-                               sample.get("previous_shared_values", False))[0]
+                               sample.get("previous_shared_values", False),
+                               compact_context=self.previous_compact_context)[0]
         news = self.prior_positions(old_news, news_refs)
         ann = self.prior_positions(old_ann, ann_refs)
         current = (*self.result_parts(news), *self.result_parts(ann))
         detail = self.detail_fusion
         shared_values = self.share_financial_values
         dated = True
-        price = self.prices(*current, dated, detail, shared_values)
+        price = self.prices(*current, dated, detail, shared_values, compact_context=self.compact_context)
         if shared_values and not self.fits(price, capacity):
             shared_values = False
-            price = self.prices(*current, dated, detail)
+            price = self.prices(*current, dated, detail, compact_context=self.compact_context)
         if detail and not self.fits(price, capacity):
             detail = False
-            price = self.prices(*current, dated)
+            price = self.prices(*current, dated, compact_context=self.compact_context)
         if not self.fits(price, capacity):
             dated = False
-            price = self.prices(*current, False)
+            price = self.prices(*current, False, compact_context=self.compact_context)
         if not self.fits(price, capacity):
             raise ValueError(f"Current original evidence exceeds its earlier native budget at {sample['sample_id']}")
         quote = sample["quoted_close"]
@@ -843,7 +850,8 @@ class DatedSelection(EnhancedSelection):
             document = self.docs[ref]
             positions = trial_news if document["kind"] == "news" else trial_ann
             positions[ref] = tuple(sorted((*positions.get(ref, ()), i)))
-            trial = (self.prices(*self.result_parts(trial_news), *self.result_parts(trial_ann), dated, detail, shared_values)
+            trial = (self.prices(*self.result_parts(trial_news), *self.result_parts(trial_ann), dated, detail,
+                                 shared_values, compact_context=self.compact_context)
                      if cost <= capacity - price[0] + 45 else None)
             if (trial is None or not self.fits(trial, capacity)) and can_exchange and not exchanged:
                 for _, donor, part, commentary in donors:
@@ -856,7 +864,7 @@ class DatedSelection(EnhancedSelection):
                     else:
                         del alternate[donor]
                     proposed = self.prices(*self.result_parts(alternate), *self.result_parts(trial_ann),
-                                           dated, detail, shared_values)
+                                           dated, detail, shared_values, compact_context=self.compact_context)
                     if self.fits(proposed, capacity):
                         trial_news, trial = alternate, proposed
                         exchanged = True
@@ -887,7 +895,7 @@ def compact_paths(root, year):
 
 def year_job(task):
     (numeric, catalog, output, tokenizer, legacy, year, months, anchors,
-     event_fusion, observed, cross_day, detail, shared_values) = task
+     event_fusion, observed, cross_day, detail, shared_values, compact_context) = task
     con = duckdb.connect(config={"threads": "2", "memory_limit": "1GB", "temp_directory": str(output / ".spill" / str(year))})
     fact_paths = [p for p in compact_paths(catalog, year) if p.is_file()]
     if not fact_paths:
@@ -898,7 +906,8 @@ def year_job(task):
     dependency = hashlib.sha256(json.dumps([
         file_hash(Path(__file__)), file_hash(Path(__file__).with_name("text_input.py")),
         file_hash(numeric / "manifest.json"), file_hash(legacy / "manifest.json"), *[file_hash(p) for p in fact_paths],
-        file_hash(anchors) if anchors else None, event_fusion, cross_day, detail, shared_values,
+        file_hash(anchors) if anchors else None, event_fusion, cross_day, detail, shared_values, compact_context,
+        file_hash(Path(__file__).with_name("cn_m3_context.py")) if compact_context else None,
         file_hash(Path(__file__).with_name("cn_m3_event_fusion.py")) if event_fusion else None,
         file_hash(observed) if observed else None,
         file_hash(Path(__file__).with_name("cn_m3_industry.py")) if observed else None,
@@ -976,9 +985,12 @@ def year_job(task):
         selector.cross_day_fusion = cross_day
         selector.detail_fusion = detail
         selector.share_financial_values = shared_values
+        selector.compact_context = compact_context
     previous_dated = False
     if cross_day:
-        previous_selection = read_json(legacy / "manifest.json")["config"].get("selection")
+        previous_config = read_json(legacy / "manifest.json")["config"]
+        previous_selection = previous_config.get("selection")
+        selector.previous_compact_context = previous_config.get("context_format") == CONTEXT_FORMAT
         if previous_selection not in EVENT_FUSION_SELECTIONS:
             raise ValueError("Dated event enrichment requires an earlier event-fusion release to price")
         previous_dated = previous_selection in DATED_EVENT_FUSION_SELECTIONS
@@ -1037,14 +1049,14 @@ def year_job(task):
 
 
 def build_index(numeric, catalog, tokenizer, legacy, output, months, workers, *, anchors=None, event_fusion=False,
-                observed=None, cross_day=False, detail=False, shared_values=False):
+                observed=None, cross_day=False, detail=False, shared_values=False, compact_context=False):
     output.mkdir(parents=True, exist_ok=True)
     calendar = defaultdict(list)
     for month in sorted(set(months)):
         calendar[int(month[:4])].append(month)
     task_list = [
         (numeric, catalog, output, tokenizer, legacy, year, use, anchors,
-         event_fusion, observed, cross_day, detail, shared_values)
+         event_fusion, observed, cross_day, detail, shared_values, compact_context)
         for year, use in sorted(calendar.items())
     ]
     with ProcessPoolExecutor(max_workers=workers) as pool:
@@ -1054,7 +1066,7 @@ def build_index(numeric, catalog, tokenizer, legacy, output, months, workers, *,
 
 
 def release_manifest(numeric, documents, output, tokenizer, index_paths, legacy, *, event_fusion=False, observed=None,
-                     cross_day=False, detail=False, shared_values=False):
+                     cross_day=False, detail=False, shared_values=False, compact_context=False):
     old = read_json(legacy / "manifest.json")
     num_sha = file_hash(numeric / "manifest.json")
     if num_sha != old["numeric_manifest_sha256"]:
@@ -1070,6 +1082,10 @@ def release_manifest(numeric, documents, output, tokenizer, index_paths, legacy,
     h = hashlib.sha256()
     for file in files.values():
         h.update(bytes.fromhex(file["sha256"]))
+    if compact_context:
+        if not (cross_day and detail and shared_values):
+            raise ValueError("Compact context requires dated shared financial evidence")
+        h.update(CONTEXT_FORMAT.encode())
     payload = dict(
         format=FORMAT, dataset_status="candidate", text_version="cn-m3-" + h.hexdigest()[:24],
         numeric_version=old["numeric_version"], numeric_manifest_sha256=num_sha,
@@ -1089,6 +1105,8 @@ def release_manifest(numeric, documents, output, tokenizer, index_paths, legacy,
         payload["config"]["selection"] = DETAIL_EVENT_FUSION_SELECTION if detail else DATED_EVENT_FUSION_SELECTION
     if shared_values:
         payload["config"]["selection"] = SHARED_FINANCIAL_VALUES_SELECTION
+    if compact_context:
+        payload["config"]["context_format"] = CONTEXT_FORMAT
     write_json(output / "manifest.json", payload)
     return payload
 
@@ -1104,6 +1122,7 @@ def main():
     parser.add_argument("--dated-event-fusion", action="store_true")
     parser.add_argument("--detail-event-fusion", action="store_true")
     parser.add_argument("--shared-financial-values", action="store_true")
+    parser.add_argument("--compact-context", action="store_true")
     parser.add_argument("--observed-industries", type=Path)
     args = parser.parse_args()
     if args.months is None and args.pilot_anchors is None:
@@ -1119,15 +1138,17 @@ def main():
                 raise ValueError("Previously staged industry membership file differs")
         else:
             shutil.copyfile(args.observed_industries, observed)
-    detail = args.detail_event_fusion or args.shared_financial_values
+    shared_values = args.shared_financial_values or args.compact_context
+    detail = args.detail_event_fusion or shared_values
     cross_day = args.dated_event_fusion or detail
     event_fusion = args.event_fusion or cross_day
     index = build_index(args.numeric, documents, args.tokenizer, args.legacy, args.output, months, args.workers,
                         anchors=args.pilot_anchors, event_fusion=event_fusion, observed=observed,
-                        cross_day=cross_day, detail=detail, shared_values=args.shared_financial_values)
+                        cross_day=cross_day, detail=detail, shared_values=shared_values,
+                        compact_context=args.compact_context)
     release_manifest(args.numeric, documents, args.output, args.tokenizer, index, args.legacy,
                      event_fusion=event_fusion, observed=observed, cross_day=cross_day, detail=detail,
-                     shared_values=args.shared_financial_values)
+                     shared_values=shared_values, compact_context=args.compact_context)
 
 
 if __name__ == "__main__":

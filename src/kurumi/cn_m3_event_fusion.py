@@ -8,6 +8,7 @@ from datetime import timedelta
 from decimal import Decimal
 from functools import lru_cache
 
+from .cn_m3_context import compact_publication_days, compact_reporting_columns, render_petroleum_week
 from .cn_m3_semantics import financial_normal_form, numeric_marks, reduce_repeated_context, statistical_period
 from .cn_text_corpus import reporting_period
 from .text_input import render_evidence
@@ -469,7 +470,7 @@ def render_bundle(bundle, *, dated=False, detail=False, shared_values=False):
     return heading + "\n" + "\n".join(text_blocks)
 
 
-def fuse_sections(news, announcements, *, cross_day=False, detail=False, shared_values=False):
+def fuse_sections(news, announcements, *, cross_day=False, detail=False, shared_values=False, compact_context=False):
     """Return both text sections from selected, already validated evidence ordinals."""
     bundles = []
     by_publication_day = {}
@@ -498,5 +499,13 @@ def fuse_sections(news, announcements, *, cross_day=False, detail=False, shared_
     out_news, out_announcements = [], []
     for bundle in bundles:
         sink = out_news if any(d["kind"] == "news" for d, _, _ in bundle) else out_announcements
-        sink.append(render_bundle(bundle, dated=cross_day, detail=detail, shared_values=shared_values))
+        document, positions, _ = bundle[0]
+        block = render_petroleum_week(document, positions) if compact_context and len(bundle) == 1 else None
+        if block is None:
+            block = render_bundle(bundle, dated=cross_day, detail=detail, shared_values=shared_values)
+        if compact_context:
+            block = compact_publication_days(block)
+            if any(d["document_class"] == "periodic" for d, _, _ in bundle):
+                block = compact_reporting_columns(block)
+        sink.append(block)
     return {"news": tuple(out_news), "announcements": tuple(out_announcements)}

@@ -13,6 +13,7 @@ from measure_cn_text_update import novel_in_input
 from review_cn_m3_text import comparison_text, docs_for_ids
 from review_cn_text_update import as_text
 
+from kurumi.cn_m3_context import CONTEXT_FORMAT
 from kurumi.cn_m3_event_fusion import (
     DATED_EVENT_FUSION_SELECTIONS,
     EVENT_DETAIL_COLUMN,
@@ -111,7 +112,8 @@ def best_neighbours(anchor, sources, chosen, maximum=3):
             for selected_, all_numbers, share, text in candidates[:maximum]]
 
 
-def render_pairs(keys, documents, *, fusion=False, cross_day=False, detail=False, shared_values=False):
+def render_pairs(keys, documents, *, fusion=False, cross_day=False, detail=False, shared_values=False,
+                 compact_context=False):
     groups = {"news": {}, "announcement": {}}
     for ref, i in keys:
         groups[documents[ref]["kind"]].setdefault(ref, []).append(i)
@@ -119,7 +121,7 @@ def render_pairs(keys, documents, *, fusion=False, cross_day=False, detail=False
         return fuse_sections(*(
             tuple((documents[ref], sorted(positions)) for ref, positions in groups[mode].items())
             for mode in ("news", "announcement")
-        ), cross_day=cross_day, detail=detail, shared_values=shared_values)
+        ), cross_day=cross_day, detail=detail, shared_values=shared_values, compact_context=compact_context)
     return {label: tuple(render_evidence(documents[ref], sorted(positions)) for ref, positions in groups[mode].items())
             for label, mode in (("news", "news"), ("announcements", "announcement"))}
 
@@ -256,7 +258,9 @@ def verify_reference(previous, current, numeric, tokenizer, reference, output, d
                                           cross_day=selection in DATED_EVENT_FUSION_SELECTIONS
                                           and not entries[stage][sid].get(RETAIN_V1_COLUMN),
                                           detail=bool(entries[stage][sid].get(EVENT_DETAIL_COLUMN)),
-                                          shared_values=bool(entries[stage][sid].get(SHARED_FINANCIAL_VALUES_COLUMN)))
+                                          shared_values=bool(entries[stage][sid].get(SHARED_FINANCIAL_VALUES_COLUMN)),
+                                          compact_context=loaders[stage].manifest["config"].get("context_format")
+                                          == CONTEXT_FORMAT)
                 comparable["native_matched_fact_tokens_" + stage] += native(rerendered) - base_size
             comparable["replayed_baseline_facts"] += len(matches["before"])
             for stage in loaders:
@@ -266,7 +270,9 @@ def verify_reference(previous, current, numeric, tokenizer, reference, output, d
                                           cross_day=selection in DATED_EVENT_FUSION_SELECTIONS
                                           and not entries[stage][sid].get(RETAIN_V1_COLUMN),
                                           detail=bool(entries[stage][sid].get(EVENT_DETAIL_COLUMN)),
-                                          shared_values=bool(entries[stage][sid].get(SHARED_FINANCIAL_VALUES_COLUMN)))
+                                          shared_values=bool(entries[stage][sid].get(SHARED_FINANCIAL_VALUES_COLUMN)),
+                                          compact_context=loaders[stage].manifest["config"].get("context_format")
+                                          == CONTEXT_FORMAT)
                 comparable["native_replayed_fact_tokens_" + stage] += native(rerendered) - base_size
 
     for a in anchor_rows:

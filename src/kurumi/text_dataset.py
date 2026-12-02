@@ -55,6 +55,7 @@ class NumericTextDataset:
         self.manifest = json.loads(self._manifest_path.read_text(encoding="utf-8"))
         self.text_version = self.manifest["text_version"]
         self._compact = self.manifest.get("format") == COMPACT_TEXT_FORMAT
+        from .cn_m3_context import CONTEXT_FORMAT
         from .cn_m3_event_fusion import (
             DATED_EVENT_FUSION_SELECTIONS,
             DETAIL_EVENT_FUSION_SELECTIONS,
@@ -69,6 +70,10 @@ class NumericTextDataset:
         self._cross_day_fusion = self._compact and selection in DATED_EVENT_FUSION_SELECTIONS
         self._detail_fusion = self._compact and selection in DETAIL_EVENT_FUSION_SELECTIONS
         self._share_financial_values = self._compact and selection == SHARED_FINANCIAL_VALUES_SELECTION
+        context = self.manifest["config"].get("context_format")
+        if context is not None and (not self._share_financial_values or context != CONTEXT_FORMAT):
+            raise ValueError("Unsupported compact text context format")
+        self._compact_context = context == CONTEXT_FORMAT
         self._observed_industries = observed_industry_file(self.directory, self.manifest) if self._compact else None
         if self.manifest["config"]["industry_profile"] != self.numeric.industry_profile:
             raise ValueError("Numeric and text industry profiles differ. Rebuild affected text references.")
@@ -257,7 +262,8 @@ class NumericTextDataset:
                                  cross_day=getattr(self, "_cross_day_fusion", False) and not entry.get(RETAIN_V1_COLUMN),
                                  detail=getattr(self, "_detail_fusion", False) and bool(entry.get(EVENT_DETAIL_COLUMN)),
                                  shared_values=(getattr(self, "_share_financial_values", False)
-                                                and bool(entry.get(SHARED_FINANCIAL_VALUES_COLUMN))))
+                                                and bool(entry.get(SHARED_FINANCIAL_VALUES_COLUMN))),
+                                 compact_context=getattr(self, "_compact_context", False))
         return groups
 
     def load_batch(self, sample_ids, *, condition):
