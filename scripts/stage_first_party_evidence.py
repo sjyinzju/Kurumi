@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 from collections import Counter, defaultdict
 from datetime import date, datetime
 from pathlib import Path
@@ -22,11 +23,19 @@ from kurumi.cn_text_facts import fact_key
 VENUE = {"SH": "SSE", "SZ": "SZSE", "BJ": "BSE"}
 
 
-def verified_row(record, code, identity, budget, first, last):
+def verified_row(record, code, identity, budget, first, last, *, verified_http_hosts=()):
     parsed_url = urlsplit(record["source_url"])
     raw_clock = record["published_raw"]
     day, _, availability, precision = publication(raw_clock)
-    if parsed_url.scheme != "https" or not parsed_url.hostname or not day or not first <= day <= last:
+    # Some issuer archives still publish over HTTP. Bind these to a verified host,
+    # the original content hash, and an independently published HTTPS authority record.
+    authority = urlsplit(record.get("authority_url") or "")
+    verified_legacy = (parsed_url.scheme == "http" and parsed_url.netloc.casefold() in verified_http_hosts
+                       and parsed_url.netloc.casefold() == parsed_url.hostname
+                       and authority.scheme == "https" and authority.hostname
+                       and re.fullmatch(r"[0-9a-f]{64}", record.get("source_sha256") or ""))
+    if (not parsed_url.hostname or not (parsed_url.scheme == "https" or verified_legacy)
+            or not day or not first <= day <= last):
         raise ValueError("A first-party receipt lacks a documented URL or a publication day in scope")
     if bound := record.get("available_at"):
         bound = datetime.fromisoformat(bound)
@@ -57,7 +66,7 @@ def verified_row(record, code, identity, budget, first, last):
                        topic=record["topic"], targets=(), age=age)
 
 
-def stage(receipts, output, numeric, tokenizer, first, last):
+def stage(receipts, output, numeric, tokenizer, first, last, *, verified_http_hosts=()):
     with duckdb.connect(config={"threads": "3", "memory_limit": "2GB"}) as connection:
         identity = IdentityHistory(connection, numeric)
     budget = NativeBudget(tokenizer)
@@ -69,7 +78,8 @@ def stage(receipts, output, numeric, tokenizer, first, last):
             for line in f:
                 record = json.loads(line)
                 for code in dict.fromkeys(record["codes"]):
-                    row = verified_row(record, code, identity, budget, first, last)
+                    row = verified_row(record, code, identity, budget, first, last,
+                                       verified_http_hosts=verified_http_hosts)
                     if row is None:
                         counts["no_substantive_fact"] += 1
                         continue
@@ -95,9 +105,12 @@ def main():
         p.add_argument("--" + arg, type=Path, required=True)
     p.add_argument("--from", dest="first", type=date.fromisoformat, required=True)
     p.add_argument("--through", type=date.fromisoformat, required=True)
+    p.add_argument("--verified-http-host", action="append", default=[], metavar="HOST",
+                   help="Public legacy archive host verified against an HTTPS authority record")
     args = p.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    print(stage(args.receipts, args.output, args.numeric, args.tokenizer, args.first, args.through))
+    print(stage(args.receipts, args.output, args.numeric, args.tokenizer, args.first, args.through,
+                verified_http_hosts=frozenset(host.casefold() for host in args.verified_http_host)))
 
 
 if __name__ == "__main__":
