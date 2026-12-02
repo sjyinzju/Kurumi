@@ -1,6 +1,7 @@
 from datetime import UTC, date, datetime
 
 from kurumi.cn_m3_event_fusion import compact_event_part, fuse_sections
+from kurumi.cn_m3_semantics import numeric_marks
 
 
 def evidence(ref, title, text, *, kind="news", year=2023, day=4, hour=2, issuer="issuer", update=False):
@@ -115,3 +116,37 @@ def test_relative_statements_keep_each_publication_context():
     assert not groups["announcements"]
     assert groups["news"][0].count(dated) == 1
     assert groups["news"][0].count(relative) == 2
+
+
+def test_event_detail_preserves_measured_products_units_and_comparison():
+    lead = "2020年8月中旬，国家统计局监测的流通市场"
+    original = [
+        lead + "烧碱(液碱,32%)均价469.4元/吨，较上期变动-12.4元/吨（-2.6%）。",
+        lead + "硫酸(98%)均价105.0元/吨，较上期变动0.0元/吨（0.0%）。",
+    ]
+    row, _ = evidence(1, "化工品市场价格", original[0])
+    row.update(scope="industry", topic="industry_price", provider="NBS-production-material-decade",
+               input_parts=original)
+    plain = fuse_sections([(row, (0, 1))], (), cross_day=True)["news"][0]
+    compact = fuse_sections([(row, (0, 1))], (), cross_day=True, detail=True)["news"][0]
+    assert plain.count("2020年8月中旬") == 2
+    assert compact.count("2020年8月中旬") == 1
+    assert "流通市场均价（较上期）" in compact
+    assert "烧碱(液碱,32%) 469.4元/吨，变动-12.4元/吨（-2.6%）" in compact
+    assert "硫酸(98%) 105.0元/吨，变动0.0元/吨（0.0%）" in compact
+    assert set(numeric_marks(" ".join(original))) <= set(numeric_marks(compact))
+
+
+def test_event_detail_reuses_a_proven_contract_amount_and_preserves_the_condition():
+    initial = evidence(1, "某公司签订设备采购合同", "某公司签订12亿元设备采购合同，预计两年内交付。")
+    confirmation = evidence(
+        2, "设备采购合同付款条件公告", "合同金额为12亿元，收入确认取决于客户验收。",
+        kind="announcement", hour=4,
+    )
+    plain = fuse_sections([initial], [confirmation], cross_day=True)["news"][0]
+    compact = fuse_sections([initial], [confirmation], cross_day=True, detail=True)["news"][0]
+    assert plain.count("12亿元") == 2
+    assert compact.count("12亿元") == 1
+    assert "预计两年内交付" in compact
+    assert "收入确认取决于客户验收" in compact
+    assert "公告 · 2023-01-04" in compact

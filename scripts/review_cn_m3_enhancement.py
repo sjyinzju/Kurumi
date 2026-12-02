@@ -14,7 +14,8 @@ from review_cn_m3_text import comparison_text, docs_for_ids
 from review_cn_text_update import as_text
 
 from kurumi.cn_m3_event_fusion import (
-    DATED_EVENT_FUSION_SELECTION,
+    DATED_EVENT_FUSION_SELECTIONS,
+    EVENT_DETAIL_COLUMN,
     EVENT_FUSION_SELECTIONS,
     RETAIN_V1_COLUMN,
     fuse_sections,
@@ -109,7 +110,7 @@ def best_neighbours(anchor, sources, chosen, maximum=3):
             for selected_, all_numbers, share, text in candidates[:maximum]]
 
 
-def render_pairs(keys, documents, *, fusion=False, cross_day=False):
+def render_pairs(keys, documents, *, fusion=False, cross_day=False, detail=False):
     groups = {"news": {}, "announcement": {}}
     for ref, i in keys:
         groups[documents[ref]["kind"]].setdefault(ref, []).append(i)
@@ -117,7 +118,7 @@ def render_pairs(keys, documents, *, fusion=False, cross_day=False):
         return fuse_sections(*(
             tuple((documents[ref], sorted(positions)) for ref, positions in groups[mode].items())
             for mode in ("news", "announcement")
-        ), cross_day=cross_day)
+        ), cross_day=cross_day, detail=detail)
     return {label: tuple(render_evidence(documents[ref], sorted(positions)) for ref, positions in groups[mode].items())
             for label, mode in (("news", "news"), ("announcements", "announcement"))}
 
@@ -251,16 +252,18 @@ def verify_reference(previous, current, numeric, tokenizer, reference, output, d
                 selection = loaders[stage].manifest["config"].get("selection")
                 rerendered = render_pairs((pair for pair in selected_parts if pair in keys), docs[stage],
                                           fusion=selection in EVENT_FUSION_SELECTIONS,
-                                          cross_day=selection == DATED_EVENT_FUSION_SELECTION
-                                          and not entries[stage][sid].get(RETAIN_V1_COLUMN))
+                                          cross_day=selection in DATED_EVENT_FUSION_SELECTIONS
+                                          and not entries[stage][sid].get(RETAIN_V1_COLUMN),
+                                          detail=bool(entries[stage][sid].get(EVENT_DETAIL_COLUMN)))
                 comparable["native_matched_fact_tokens_" + stage] += native(rerendered) - base_size
             comparable["replayed_baseline_facts"] += len(matches["before"])
             for stage in loaders:
                 selection = loaders[stage].manifest["config"].get("selection")
                 rerendered = render_pairs(matches["before"], docs[stage],
                                           fusion=selection in EVENT_FUSION_SELECTIONS,
-                                          cross_day=selection == DATED_EVENT_FUSION_SELECTION
-                                          and not entries[stage][sid].get(RETAIN_V1_COLUMN))
+                                          cross_day=selection in DATED_EVENT_FUSION_SELECTIONS
+                                          and not entries[stage][sid].get(RETAIN_V1_COLUMN),
+                                          detail=bool(entries[stage][sid].get(EVENT_DETAIL_COLUMN)))
                 comparable["native_replayed_fact_tokens_" + stage] += native(rerendered) - base_size
 
     for a in anchor_rows:

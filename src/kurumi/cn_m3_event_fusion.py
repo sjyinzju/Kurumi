@@ -14,8 +14,11 @@ from .text_input import render_evidence
 
 EVENT_FUSION_SELECTION = "cn-m3-event-fusion.v1"
 DATED_EVENT_FUSION_SELECTION = "cn-m3-event-fusion.v2"
-EVENT_FUSION_SELECTIONS = frozenset((EVENT_FUSION_SELECTION, DATED_EVENT_FUSION_SELECTION))
+DETAIL_EVENT_FUSION_SELECTION = "cn-m3-event-fusion.v3"
+DATED_EVENT_FUSION_SELECTIONS = frozenset((DATED_EVENT_FUSION_SELECTION, DETAIL_EVENT_FUSION_SELECTION))
+EVENT_FUSION_SELECTIONS = DATED_EVENT_FUSION_SELECTIONS | {EVENT_FUSION_SELECTION}
 RETAIN_V1_COLUMN = "retain_v1_rendering"
+EVENT_DETAIL_COLUMN = "event_detail_fusion"
 _CONTRACT = re.compile(r"(?:合同|订单)")
 _AWARD = re.compile(r"(?:签订|签署|订立|获得|获签|斩获|中标)")
 _REVISION_OR_INTENT = re.compile(r"修订|修正|更正|撤回|解除|终止|取消|未签|不签|拟签|意向|补充协议|框架协议")
@@ -88,6 +91,44 @@ _TABLE_HEADER = re.compile("^(" + "|".join(map(re.escape, _TABLE_LABELS)) + ")$"
 _COMPLETE_SENTENCE = re.compile(r"(?<=[。！？])")
 _RELATIVE_REFERENCE = re.compile(r"昨[日天]|今[日天]|日前|先前|此前|次日|同日|报告期|本[年月期周]|"
                                  r"去[年月]|上[年月周]|下[年月周]|当日|同期|当期|近日|本次|此次")
+_OFFICIAL_PRICE = re.compile(
+    r"(?P<period>20\d{2}年[^，]{1,28})，国家统计局监测的流通市场(?P<product>[^，]{1,85})"
+    r"均价(?P<price>-?\d+(?:\.\d+)?)(?P<unit>元/(?:吨|千克|张))，较上期变动"
+    r"(?P<change>-?\d+(?:\.\d+)?)(?P=unit)（(?P<ratio>-?\d+(?:\.\d+)?)%）。"
+)
+_TRADE_FLOW = re.compile(r"^(?=.*(?:进口|出口|装运|出口商|通关|关税))(?=.*\d[\d,.]*(?:万|亿|元|美元|"
+                         r"公吨|吨|磅|蒲式耳|桶|包|个月|月龄|天|%|％))")
+_TRADE_ACTION = re.compile(r"启动(?:到期复审|现有反倾销措施复审|反倾销调查|反倾销措施适用范围评估)|"
+                           r"初步认定存在(?:倾销|可诉补贴)|驳回启动反倾销调查|"
+                           r"倾销初步裁定|终止(?:反倾销|调查)|取消.{0,25}上限|继续或恢复倾销")
+
+
+@lru_cache(maxsize=18_000)
+def official_price_fields(text):
+    if match := _OFFICIAL_PRICE.fullmatch(text):
+        return tuple(match[name] for name in ("period", "product", "price", "unit", "change", "ratio"))
+    return None
+
+
+def measured_scope_fact(document, text):
+    if document["scope"] == "industry" and document.get("topic") == "industry_price":
+        return bool(official_price_fields(text))
+    if document["scope"] == "other" and document.get("topic") in {"external_shock", "trade_policy"}:
+        return bool(_TRADE_FLOW.search(text) or _TRADE_ACTION.search(text))
+    return False
+
+
+def render_price_event(document, positions):
+    if document.get("provider") != "NBS-production-material-decade" or document.get("topic") != "industry_price":
+        return None
+    prices = [official_price_fields(document["input_parts"][i]) for i in positions]
+    if not prices or not all(prices) or len({item[0] for item in prices}) != 1:
+        return None
+    period = prices[0][0]
+    lines = [f"{product} {price}{unit}，变动{change}{unit}（{ratio}%）"
+             for _, product, price, unit, change, ratio in prices]
+    heading = f"国家统计局 · {document['published_local_day']}\n{period}流通市场均价（较上期）"
+    return heading + "\n" + "。\n".join(lines)
 
 
 @lru_cache(maxsize=55_000)
@@ -120,9 +161,11 @@ def event_parts(document, parts, *, dated=False):
     return reduce_repeated_context(document, rendered)
 
 
-def render_event_evidence(document, positions, *, dated=False):
+def render_event_evidence(document, positions, *, dated=False, detail=False):
     if not positions:
         return render_evidence(document, positions)
+    if detail and (price_event := render_price_event(document, positions)):
+        return price_event
     parts = event_parts(document, selected_text(document, positions), dated=dated)
     heading = document["input_heading"]
     if document["scope"] == "company" and document["kind"] == "news":
@@ -315,10 +358,26 @@ def shorter_award(text, name, signature, earlier_text):
     return chunks[2].lstrip()
 
 
-def render_bundle(bundle, *, dated=False):
+def repeated_contract_value(text, signature, earlier_text):
+    initial, separator, detail = text.partition("，")
+    if not separator or not _EVENT_DETAIL.search(detail):
+        return text
+    repeated = _CONTRACT_VALUE.fullmatch(initial)
+    if not repeated or _UNCERTAIN_AMOUNT.search(initial) or amount(repeated) != signature[-1]:
+        return text
+    for block in earlier_text:
+        if contract_target(block)[0] != signature[1]:
+            continue
+        for match in (*_SIGNED_VALUE.finditer(block), *_CONTRACT_VALUE.finditer(block)):
+            if amount(match) == signature[-1] and not _UNCERTAIN_AMOUNT.search(block[max(0, match.start()-5):match.end()]):
+                return detail.lstrip()
+    return text
+
+
+def render_bundle(bundle, *, dated=False, detail=False):
     if len(bundle) == 1:
         document, positions, _ = bundle[0]
-        return render_event_evidence(document, positions, dated=dated)
+        return render_event_evidence(document, positions, dated=dated, detail=detail)
     ordered = sorted(bundle, key=lambda row: (
         row[0]["available_at"], row[0]["kind"] != "news", row[0]["doc_version_id"],
     ))
@@ -333,6 +392,8 @@ def render_bundle(bundle, *, dated=False):
         short = [shorter_award(part, name, proof, parts)
                  if is_contract and document is not anchor and proof and proof[0] == "contract" else part
                  for part in source]
+        if detail and is_contract and document is not anchor and proof and proof[0] == "contract":
+            short = [repeated_contract_value(part, proof, parts) for part in short]
         if is_contract and document is not anchor:
             short = [_BOILERPLATE.sub("", text) for text in short]
         if document["published_local_day"] != anchor["published_local_day"] or (
@@ -362,7 +423,7 @@ def render_bundle(bundle, *, dated=False):
     return heading + "\n" + "\n".join(text_blocks)
 
 
-def fuse_sections(news, announcements, *, cross_day=False):
+def fuse_sections(news, announcements, *, cross_day=False, detail=False):
     """Return both text sections from selected, already validated evidence ordinals."""
     bundles = []
     by_publication_day = {}
@@ -389,5 +450,5 @@ def fuse_sections(news, announcements, *, cross_day=False):
     out_news, out_announcements = [], []
     for bundle in bundles:
         sink = out_news if any(d["kind"] == "news" for d, _, _ in bundle) else out_announcements
-        sink.append(render_bundle(bundle, dated=cross_day))
+        sink.append(render_bundle(bundle, dated=cross_day, detail=detail))
     return {"news": tuple(out_news), "announcements": tuple(out_announcements)}
