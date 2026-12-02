@@ -11,6 +11,7 @@ import pyarrow.parquet as pq
 
 from kurumi.cn_m3_event_fusion import EVENT_FUSION_SELECTIONS
 from kurumi.cn_m3_facts import compact_fact
+from kurumi.cn_m3_periodic_cells import original_repair_matches, signed_restorations
 from kurumi.cn_m3_semantics import compact_language, numeric_marks
 from kurumi.cn_text_facts import normal_literal
 from kurumi.cn_text_sources import file_hash, read_json, write_json
@@ -66,7 +67,8 @@ def compact_migration_receipt(candidate, legacy):
               "time_precision", "instrument_id", "issuer_id", "targets", "lifetime_days", "document_class",
               "version_group", "event_thread", "is_update", "duplicate_group", "evidence_keys")
     changed = " OR ".join(f"a.{c} IS DISTINCT FROM b.{c}" for c in fields)
-    documents = facts = revised = violations = 0
+    original_cells = signed_restorations(legacy)
+    documents = facts = revised = verified_cells = violations = 0
     try:
         for path in sorted((legacy / "documents").glob("year=*/part.parquet")):
             other = candidate / "documents" / path.parent.name / path.name
@@ -82,21 +84,26 @@ def compact_migration_receipt(candidate, legacy):
             if mismatch:
                 raise ValueError(f"Missing or changed original evidence binding in {path.parent.name}: {mismatch[0]}")
             for batch in con.execute("""
-                SELECT a.input_parts AS before,b.input_parts AS after
+                SELECT a.doc_version_id,a.kind,a.document_class,a.source_url,
+                       a.input_parts AS before,b.input_parts AS after
                 FROM old a JOIN new b USING(doc_version_id) WHERE a.input_parts<>b.input_parts
             """).to_arrow_reader(2048):
                 for row in batch.to_pylist():
-                    for before, after in zip(row["before"], row["after"], strict=True):
+                    for ordinal, (before, after) in enumerate(zip(row["before"], row["after"], strict=True)):
                         if before == after:
                             continue
-                        revised += 1
-                        if compact_language(before) != after or numeric_marks(before) != numeric_marks(after):
+                        if compact_language(before) == after and numeric_marks(before) == numeric_marks(after):
+                            revised += 1
+                        elif original_repair_matches(row, ordinal, before, after, original_cells):
+                            verified_cells += 1
+                        else:
                             violations += 1
     finally:
         con.close()
     return {
         "old_attributed_document_versions": documents, "old_attributed_facts": facts,
-        "verified_rewritten_facts": revised, "untransferred_attributed_facts": violations,
+        "verified_rewritten_facts": revised, "verified_original_table_repairs": verified_cells,
+        "untransferred_attributed_facts": violations,
         "source_time_issuer_and_evidence_slots_equal": True,
     }
 
