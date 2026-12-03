@@ -225,6 +225,17 @@ def build_sharded_model(directory, cfg, frozen, device, keep_every, *, execution
         model, source_model.state_dict() if source_model is not None else {},
         options=StateDictOptions(full_state_dict=True, broadcast_from_rank0=True),
     )
+    if local_names:
+        names = sorted(local_names)
+        params = dict(model.named_parameters())
+        placed = torch.stack([params[name].detach().reshape(-1)[0] for name in names])
+        expected = torch.empty_like(placed)
+        if source_model is not None:
+            originals = dict(source_model.named_parameters())
+            expected.copy_(torch.stack([originals[name].detach().reshape(-1)[0] for name in names]))
+        dist.broadcast(expected, src=0)
+        if not torch.equal(placed, expected):
+            raise ValueError("Sampled GPU-local frozen parameters differ from the original base")
     del source_model
 
     trainables = {name: p for name, p in model.named_parameters() if p.requires_grad}

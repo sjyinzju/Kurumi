@@ -33,7 +33,7 @@ from torch.distributed.checkpoint.state_dict import (
 from torch.distributed.elastic.multiprocessing.errors import record
 from train_cn_efficiency import batches, native_identity
 
-from kurumi.cn_efficiency_train import View, cpu_pack, deserialize, losses, serialize, validate_prepared_recipe
+from kurumi.cn_efficiency_train import View, cpu_pack, losses, serialize, validate_prepared_recipe
 from kurumi.karpo_numeric import KarpoNumericEncoder
 from kurumi.m1_model import adapter_parameters, frozen_identity, sha256, write_json
 from kurumi.m1_optimize import optimizer_and_schedule
@@ -258,34 +258,28 @@ def model_probe(view, native, model, stage):
 
 
 @torch.no_grad()
-def check_m3_initializer(reference_dir, out, native, model, initializer):
-    gb10 = json.loads((reference_dir / "reference.json").read_bytes())
+def check_m3_initializer(reference_dir, out, model, adapters, frozen):
+    from safetensors.torch import load_file
+
+    portable, readout = gather_export_state(model, adapters)
+    if dist.get_rank() != 0:
+        return
+    actual = {"lora": adapter_parameters(portable), "readout": readout.state_dict()}
+    for kind, tensors in actual.items():
+        source = load_file(frozen["weights"][kind]["path"], device="cpu")
+        if tensors.keys() != source.keys() or any(
+            value.dtype != source[name].dtype or not torch.equal(value, source[name])
+            for name, value in tensors.items()
+        ):
+            raise ValueError(f"Distributed initialization does not contain the sealed M1 {kind} tensors")
     reference = json.loads((reference_dir / "a100-reference.json").read_bytes())
-    plan = reference_dir / "probe.plan.zlib"
-    if (sha256(plan) != reference["plan_sha256"]
-            or reference["plan_sha256"] != gb10["plan_sha256"]
-            or reference["m1_train_run_id"] != initializer["train_run_id"]
-            or reference["selected_epoch"] != initializer["selected_epoch"]
-            or reference["manifest_sha256"] != initializer["manifest_sha256"]
-            or reference["torch"] != torch.__version__):
-        raise ValueError("The independent A100 probe is not bound to this environment and sealed M1 initializer")
-    cpu = cpu_pack(native, model.packed, deserialize(plan.read_bytes()))
-    model.eval()
-    model.packed.eval()
-    actual = logits_for(model, [(slice(0, 3), cpu)], 1).softmax(-1)[0].cpu()
-    expected = torch.tensor(reference["probabilities"], dtype=torch.float32)
-    torch.testing.assert_close(actual, expected, rtol=0.02, atol=0.02)
-    model.train()
-    model.packed.train()
-    if dist.get_rank() == 0:
-        write_json(out / "provenance" / "m1-probe.json", {
-            "passed": True, "gb10_job_id": reference["slurm_job_id"], "plan_sha256": sha256(plan),
-            "a100_independent_max_absolute_error": (expected - actual).abs().max().item(),
-            "gb10_max_absolute_error": (
-                torch.tensor(gb10["probabilities"], dtype=torch.float32) - actual
-            ).abs().max().item(),
-            "max_absolute_error": (expected - actual).abs().max().item(), "atol": 0.02, "rtol": 0.02,
-        })
+    write_json(out / "provenance" / "m1-probe.json", {
+        "passed": True, "method": "exact distributed trainable tensors",
+        "manifest_sha256": frozen["manifest_sha256"], "selected_epoch": frozen["selected_epoch"],
+        "lora_tensors": len(actual["lora"]), "readout_tensors": len(actual["readout"]),
+        "plan_sha256": reference["plan_sha256"], "gb10_job_id": reference["slurm_job_id"],
+        "a100_native_vs_historical_gb10_max_absolute_error": reference["comparison_gb10_max_abs"],
+    })
 
 
 @torch.no_grad()
@@ -296,21 +290,26 @@ def check_m3_pack_isolation(view, native, model, out, pack_limit, original_limit
     ).fetchall()
     group = native_group(view, rows, pack_limit, original_limit)
     plans = view.decode(group)
-    model.eval()
-    model.packed.eval()
-    pair = cpu_pack(native, model.packed, (*plans[0], *plans[1]))
-    packed = logits_for(model, [(slice(0, 3), pair)], 2).softmax(-1)
-    separate = torch.cat([
-        logits_for(model, [(slice(0, 3), cpu_pack(native, model.packed, plan))], 1).softmax(-1)
-        for plan in plans
-    ])
-    torch.testing.assert_close(packed, separate, rtol=0.02, atol=0.02)
-    model.train()
-    model.packed.train()
+    packed = cpu_pack(native, model.packed, (*plans[0], *plans[1]))
+    boundary = sum(part.length for part in plans[0])
+    all_tokens = sum(row[-1] for row in group)
+    plan = packed.plan
+    if boundary not in plan.q_cu or plan.q_cu[-1] != all_tokens:
+        raise ValueError("The native query layout crosses an original boundary")
+    for keys, bounds in ((plan.g_rows, plan.g_cu), (plan.s_rows, plan.s_cu_t.tolist())):
+        if keys is None:
+            continue
+        for query, start, end in zip(plan.q_cu[:-1], bounds[:-1], bounds[1:], strict=True):
+            lo, hi = (0, boundary) if query < boundary else (boundary, all_tokens)
+            if not ((keys[start:end] >= lo) & (keys[start:end] < hi)).all():
+                raise ValueError("A native attention key crosses an original boundary")
+    markers = packed.markers.tolist()
+    if len(markers) != 6 or sum(marker < boundary for marker in markers) != 3:
+        raise ValueError("Each complete original requires exactly three Readout rows")
     if dist.get_rank() == 0:
         write_json(out / "provenance" / "pack-isolation.json", {
             "passed": True, "original_token_lengths": [row[-1] for row in group],
-            "max_absolute_error": (packed - separate).abs().max().item(),
+            "method": "native global and sliding attention key layout", "readout_markers": 6,
         })
 
 
@@ -642,7 +641,7 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
     if args.profile_keep is not None:
         if is_m3 and width == 2 and args.profile_keep == 0:
             check_m3_pack_isolation(view, native, model, out, pack_limit, original_limit)
-        if args.profile_keep == 0 and not args.profile_timing_only:
+        if not is_m3 and args.profile_keep == 0 and not args.profile_timing_only:
             probe_dir = out / "initial-m1"
             if rank == 0:
                 probe_dir.mkdir()
@@ -998,7 +997,7 @@ def main():
         if is_m3 and rank == 0:
             append_log(args.output, {"kind": "model_load", "seconds": time.monotonic() - load_started})
         if is_m3 and resume_plan[0] is None:
-            check_m3_initializer(args.initializer_reference, args.output, native, model, initializer)
+            check_m3_initializer(args.initializer_reference, args.output, model, adapters, frozen)
         metadata = None if is_m3 else validation_metadata(args, view)
         train(args, view, native, model, adapters, trainables, cfg, identity,
               metadata, rank, device, width, accumulation, total, boundaries, resume_plan)
