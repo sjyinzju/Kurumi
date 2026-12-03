@@ -1008,7 +1008,7 @@ def profile_m3_from_checkpoint(args, view, native, model, adapters, trainables, 
         model.packed.long_tokens = execution["performance"].get("long_tokens", 0)
         trial = argparse.Namespace(**(vars(args) | {"output": args.output / label, "profile_keep": keep}))
         if rank == 0:
-            trial.output.mkdir()
+            (trial.output / "logs").mkdir(parents=True)
             print(f"Profiling {label} from sealed M3 step {metadata['step']}", flush=True)
         dist.barrier()
         train(trial, view, native, model, adapters, trainables, cfg, trial_identity,

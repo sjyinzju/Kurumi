@@ -63,7 +63,14 @@ def main():
     args = parser.parse_args()
     source = read(args.source / "meta.json")
     source_identity = source["identity"]
-    reference = read(args.profiles / "reference" / "profile.json")
+    reference_path = args.profiles / "reference" / "profile.json"
+    args.output.mkdir(parents=True, exist_ok=True)
+    if not reference_path.is_file():
+        write(args.output / "decision.json", {
+            "source_step": source["step"], "winner": None, "reason": "no complete reference window",
+        })
+        return
+    reference = read(reference_path)
     if reference["source_step"] != source["step"] or len(reference["probes"]) != 3:
         raise ValueError("The reference was not measured from the sealed recovery point")
     rows = [json.loads(line) for line in (args.formal / "logs/training.jsonl").read_text().splitlines()]
@@ -102,7 +109,6 @@ def main():
         candidate_results[name] = candidate
     winner = max((name for name, row in candidates.items() if row["passed"]),
                  key=lambda name: candidates[name]["net_seconds_saved"], default=None)
-    args.output.mkdir(parents=True, exist_ok=True)
     write(args.output / "decision.json", {
         "source_step": source["step"], "reference_tokens_per_second": reference["effective_tokens_per_second"],
         "reference_peak_allocated_bytes": reference["peak_allocated_bytes"],
