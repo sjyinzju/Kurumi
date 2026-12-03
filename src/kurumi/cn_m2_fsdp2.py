@@ -172,7 +172,8 @@ def build_sharded_model(directory, cfg, frozen, device, keep_every, *, execution
         param for layer in packed.layers[local_start:] for param in layer.parameters()
         if not param.requires_grad
     }
-    local_names = {name for name, param in model.named_parameters() if param in local_parameters}
+    local_names = {name for name, param in model.named_parameters(remove_duplicate=False)
+                   if param in local_parameters}
     if rank == 0 and local_parameters:
         extra_bytes = sum(p.numel() * p.element_size() * 3 // 4 for p in local_parameters)
         print(f"Frozen decoder layers {local_start} onward stay GPU-local, {extra_bytes:,} additional bytes/GPU",
@@ -221,22 +222,33 @@ def build_sharded_model(directory, cfg, frozen, device, keep_every, *, execution
         source_model.add_module("backbone", source_native.backbone)
         source_model.add_module("readout", source_native.readout)
     _materialize_buffers(model, source_model)
-    set_model_state_dict(
-        model, source_model.state_dict() if source_model is not None else {},
-        options=StateDictOptions(full_state_dict=True, broadcast_from_rank0=True),
+    source_state = source_model.state_dict() if source_model is not None else {}
+    if local_names:
+        # Regular tensors stay resident in DCP's broadcast staging dictionary.
+        # Broadcast GPU-local weights directly into their allocated destinations.
+        destinations = dict(model.named_parameters(remove_duplicate=False))
+        for name in sorted(local_names):
+            parameter = destinations[name]
+            if source_model is not None:
+                parameter.copy_(source_state.pop(name))
+            dist.broadcast(parameter, src=0)
+    incompatible = set_model_state_dict(
+        model, source_state,
+        options=StateDictOptions(full_state_dict=True, broadcast_from_rank0=True, strict=not local_names),
     )
     if local_names:
+        if incompatible.unexpected_keys or set(incompatible.missing_keys) - local_names:
+            raise ValueError("State dict coverage differs outside the GPU-local frozen parameters")
         names = sorted(local_names)
-        params = dict(model.named_parameters())
-        placed = torch.stack([params[name].detach().reshape(-1)[0] for name in names])
+        placed = torch.stack([destinations[name].detach().reshape(-1)[0] for name in names])
         expected = torch.empty_like(placed)
         if source_model is not None:
-            originals = dict(source_model.named_parameters())
+            originals = dict(source_model.named_parameters(remove_duplicate=False))
             expected.copy_(torch.stack([originals[name].detach().reshape(-1)[0] for name in names]))
         dist.broadcast(expected, src=0)
         if not torch.equal(placed, expected):
             raise ValueError("Sampled GPU-local frozen parameters differ from the original base")
-    del source_model
+    del source_model, source_state
 
     trainables = {name: p for name, p in model.named_parameters() if p.requires_grad}
     if set(trainables) != expected_names or any(
