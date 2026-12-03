@@ -183,10 +183,10 @@ def remote_files(api, names, revision):
     }
 
 
-def publish(api, files, identities, message):
+def publish(api, files, identities, message, *, revision="main"):
     from huggingface_hub import CommitOperationAdd
 
-    head = api.repo_info(REPO, repo_type="model", revision="main").sha
+    head = api.repo_info(REPO, repo_type="model", revision=revision).sha
     remote = remote_files(api, files, head)
     operations = []
     for name, source in files.items():
@@ -200,7 +200,7 @@ def publish(api, files, identities, message):
     if operations:
         head = api.create_commit(
             REPO, operations=operations, commit_message=message, repo_type="model",
-            revision="main", parent_commit=head,
+            revision=revision, parent_commit=head,
         ).oid
     remote = remote_files(api, files, head)
     for name in files:

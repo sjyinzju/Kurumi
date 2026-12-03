@@ -54,14 +54,27 @@ def closed(folder):
 seal = record(root / 'TRAINING_COMPLETE.json')
 if seal is not None and seal['run_id'] != run_id:
     raise ValueError('training seal belongs to a different run')
+is_m3 = run_id.startswith('m3-a1004-')
 if operation == 'scan':
     steps = [folder.name for folder in sorted((root / 'checkpoints').glob('step-*'))
              if step_pattern.fullmatch(folder.name) and closed(folder)]
-    print(json.dumps({'steps': steps, 'seal': seal}))
+    result = {'steps': steps, 'seal': seal}
+    if is_m3:
+        result['milestones'] = [folder.name for folder in sorted((root / 'milestones').glob('step-*'))
+                                if step_pattern.fullmatch(folder.name) and closed(folder)]
+    print(json.dumps(result))
     sys.exit(0)
 if operation == 'final' and seal is not None:
-    groups = {'model', 'validation', 'logs', 'provenance'}
+    groups = {'logs', 'provenance', 'milestones'} if is_m3 else {'model', 'validation', 'logs', 'provenance'}
     names = [name for name in seal['files'] if not name.startswith('checkpoints/')]
+elif is_m3 and operation.startswith('milestone:') and step_pattern.fullmatch(operation.split(':')[1]):
+    groups = {'milestones'}
+    folder = root / 'milestones' / operation.split(':')[1]
+    if not closed(folder):
+        raise ValueError('requested milestone is not closed')
+    ready = record(folder / 'READY.json')
+    names = [(folder / name).relative_to(root).as_posix() for name in ready['files_sha256']]
+    names.append((folder / 'READY.json').relative_to(root).as_posix())
 elif step_pattern.fullmatch(operation):
     groups = {'checkpoints'}
     folder = root / 'checkpoints' / operation
