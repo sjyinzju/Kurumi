@@ -19,10 +19,8 @@ STAGES = {"step-00002500": 20_000, "step-00004800": 38_400, "step-00007500": 60_
 
 def fetch(client, source, spool, run_id, operation):
     files = inspect_source(client, source, run_id, operation)
-    with client.open_sftp() as sftp:
-        sftp.get_channel().settimeout(120)
-        for name, identity in files.items():
-            copy_file(sftp, str(source / name), spool / name, identity)
+    for name, identity in files.items():
+        copy_file(None, str(source / name), spool / name, identity, ssh_client=client)
     return files
 
 

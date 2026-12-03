@@ -129,7 +129,7 @@ def file_matches(path, expected):
         return hashlib.file_digest(stream, "sha256").hexdigest() == expected["sha256"]
 
 
-def copy_file(sftp, remote, destination, expected):
+def copy_file(sftp, remote, destination, expected, *, ssh_client=None):
     if not SHA256.fullmatch(expected["sha256"]) or not isinstance(expected["size"], int) or expected["size"] < 0:
         raise ValueError("invalid source checksum or file size")
     if destination.exists():
@@ -146,11 +146,24 @@ def copy_file(sftp, remote, destination, expected):
     if expected["size"] - start > shutil.disk_usage(destination.parent).free:
         raise OSError(f"insufficient spool space for {destination}")
     if start < expected["size"] or not incoming.exists():
-        with sftp.open(str(remote), "rb") as source, incoming.open("ab") as out:
-            source.seek(start)
-            source.prefetch(expected["size"], max_concurrent_requests=32)
-            while chunk := source.read(8 << 20):
-                out.write(chunk)
+        with incoming.open("ab") as out:
+            if ssh_client is None:
+                with sftp.open(str(remote), "rb") as source:
+                    source.seek(start)
+                    source.prefetch(expected["size"], max_concurrent_requests=32)
+                    while chunk := source.read(8 << 20):
+                        out.write(chunk)
+            elif start < expected["size"]:
+                command = shlex.join(["dd", f"if={remote}", "iflag=skip_bytes", f"skip={start}",
+                                      "bs=1M", "status=none"])
+                _, stdout, _ = ssh_client.exec_command(command, timeout=60)
+                remaining = expected["size"] - start
+                with stdout.channel as channel:
+                    while remaining:
+                        chunk = channel.recv(min(1 << 20, remaining))
+                        if not chunk:
+                            raise EOFError(f"Incomplete SSH copy of {destination}")
+                        remaining -= out.write(chunk)
             out.flush()
             os.fsync(out.fileno())
     if not file_matches(incoming, expected):
