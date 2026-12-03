@@ -676,6 +676,7 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
     performance = identity["execution"]["performance"]
     profile_source = args.m3_profile_source is not None
     source_fingerprint = None
+    verify_overlap_at_start = False
     probes = []
     gradient_average = (OverlappedGradientAverage(trainables.values())
                         if performance.get("overlap_gradients") else None)
@@ -689,10 +690,12 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
                                        verify_layout=restore_identity != identity)
         if profile_source or (is_m3 and restore_identity != identity):
             source_fingerprint = restored_state_fingerprint(trainables, optimizer, scheduler, step, rank)
-        if is_m3 and not profile_source and restore_identity != identity and rank == 0:
+        if is_m3 and not profile_source and restore_identity != identity:
             acceptance = json.loads(args.profile_evidence.read_bytes())["source_parity"]
-            if source_fingerprint != acceptance["source_state_sha256"]:
+            measured_step = acceptance.get("measured_source_step", step)
+            if rank == 0 and measured_step == step and source_fingerprint != acceptance["source_state_sha256"]:
                 raise ValueError("The resumed parameters, AdamW or RNG state differ from the measured source")
+            verify_overlap_at_start = acceptance.get("verify_first_reduction", False)
         if baseline_identity is not None:
             dist.barrier()
             if rank == 0:
@@ -800,7 +803,7 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
         reduction_error = None
         if gradient_average is not None:
             reference = None
-            if profile_source and index < 3:
+            if (profile_source and index < 3) or (verify_overlap_at_start and index == 0):
                 reference = torch.cat([p.grad.reshape(-1) for p in trainables.values()])
                 dist.all_reduce(reference, op=dist.ReduceOp.AVG)
             gradient_average.finish()
@@ -808,6 +811,15 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
                 result = torch.cat([p.grad.reshape(-1) for p in trainables.values()])
                 reduction_error = ((result - reference).norm() / reference.norm()).item()
                 del reference, result
+                if verify_overlap_at_start and index == 0:
+                    if not 0 <= reduction_error <= 1e-6:
+                        raise ValueError(f"The first formal update changed the FP32 gradient average: {reduction_error:g}")
+                    if rank == 0:
+                        write_json(out / "provenance" / "execution-transition" / "first-update.json", {
+                            "source_step": step, "step": step + 1, "cursor": current_cursor,
+                            "source_state_sha256": source_fingerprint,
+                            "relative_reduction_error": reduction_error,
+                        })
         elif replicated:
             average_replicated_gradients(list(trainables.values()))
         if profile_source and index < 3:

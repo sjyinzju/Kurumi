@@ -307,6 +307,12 @@ def reconcile_execution(out, previous, active, requested_step, profile_path, db)
                       or evidence["source_parity"]["source_step"] != requested_step
                       or evidence["source_parity"]["source_meta_sha256"] != source["checkpoint_files_sha256"]["meta.json"]):
             raise ValueError("M3 execution adoption requires parity measured from this exact recovery point")
+        if is_m3 and evidence["source_parity"].get("verify_first_reduction"):
+            measured = evidence["source_parity"]["measured_source_step"]
+            comparable = deepcopy(original["execution"])
+            comparable["performance"]["overlap_gradients"] = True
+            if not 0 < measured <= requested_step or comparable != active["execution"]:
+                raise ValueError("A carried M3 profile may only change FP32 gradient communication")
         record = {"original_identity_sha256": _run_hash(original), "active_identity": active, "source": source}
         write_transition(folder, evidence_bytes, record)
 

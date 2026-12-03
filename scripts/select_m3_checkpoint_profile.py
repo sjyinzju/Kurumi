@@ -71,9 +71,15 @@ def main():
         parser.add_argument(f"--{key}", type=Path, required=True)
     parser.add_argument("--target-code", required=True)
     parser.add_argument("--paused-at", type=float, required=True)
+    parser.add_argument("--measured-source", type=Path)
+    parser.add_argument("--earlier-seconds", type=float, default=0)
     args = parser.parse_args()
     source = read(args.source / "meta.json")
     source_identity = source["identity"]
+    carried = args.measured_source is not None
+    measured = read(args.measured_source / "meta.json") if carried else source
+    if measured["identity"] != source_identity or not 0 < measured["step"] <= source["step"]:
+        raise ValueError("The performance proof comes from a different formal training lineage")
     reference_path = args.profiles / "reference" / "profile.json"
     args.output.mkdir(parents=True, exist_ok=True)
     if not reference_path.is_file():
@@ -82,7 +88,7 @@ def main():
         })
         return
     reference = read(reference_path)
-    if reference["source_step"] != source["step"] or len(reference["probes"]) != 3:
+    if reference["source_step"] != measured["step"] or len(reference["probes"]) != 3:
         raise ValueError("The reference was not measured from the sealed recovery point")
     repeat = read(args.profiles / "reference-repeat" / "profile.json")
     if reference["source_state_sha256"] != repeat["source_state_sha256"]:
@@ -97,7 +103,8 @@ def main():
     remaining = source_identity["execution"]["dataset"]["effective_tokens"] - source["totals"]["effective_tokens"]
     candidates = {}
     candidate_results = {}
-    for name in ("overlap-only", "balanced-overlap"):
+    candidate_names = ("overlap-only",) if carried else ("overlap-only", "balanced-overlap")
+    for name in candidate_names:
         path = args.profiles / name / "profile.json"
         if not path.is_file():
             candidates[name] = {"passed": False, "reason": "no complete measured window"}
@@ -113,9 +120,17 @@ def main():
         ratio = candidate["effective_tokens_per_second"] / reference["effective_tokens_per_second"]
         projected_rate = actual_rate * ratio
         gross = remaining / actual_rate - remaining / projected_rate
-        net = gross - paused_seconds - restart_seconds
+        net = gross - paused_seconds - restart_seconds - args.earlier_seconds
         trajectory_parity = all(probe["passed"] for probe in probes)
-        if not trajectory_parity and name == "overlap-only":
+        if carried:
+            from copy import deepcopy
+
+            exact = deepcopy(source_identity["execution"])
+            exact["performance"]["overlap_gradients"] = True
+            trajectory_parity = (candidate["execution"] == exact
+                                 and probes[0]["max_absolute_probability_delta"] == 0
+                                 and probes[0]["max_absolute_loss_delta"] == 0)
+        elif not trajectory_parity and name == "overlap-only":
             trajectory_parity = all(within_repeated_reference(a, b)
                                     for a, b in zip(probes, reference_parity, strict=True))
         passed = (trajectory_parity and all(0 <= probe["relative_reduction_error"] <= 1e-6 for probe in probes)
@@ -138,7 +153,8 @@ def main():
         "recent_formal_tokens_per_second": actual_rate, "remaining_effective_tokens": remaining,
         "measured_window_updates": reference["window_updates"], "profiles_seconds": paused_seconds,
         "estimated_restart_seconds": restart_seconds, "candidates": candidates, "winner": winner,
-        "reference_repeat_parity": reference_parity,
+        "reference_repeat_parity": reference_parity, "measured_source_step": measured["step"],
+        "earlier_tuning_seconds": args.earlier_seconds,
     })
     if winner is None:
         return
@@ -162,6 +178,7 @@ def main():
             "passed": True, "source_step": source["step"],
             "source_meta_sha256": hashlib.sha256((args.source / "meta.json").read_bytes()).hexdigest(),
             "source_state_sha256": candidate["source_state_sha256"],
+            "measured_source_step": measured["step"], "verify_first_reduction": carried,
             "training_probes": candidates[winner]["parity"],
         },
     }

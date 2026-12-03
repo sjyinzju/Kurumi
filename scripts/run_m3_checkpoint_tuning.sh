@@ -5,6 +5,9 @@ umask 077
 root=$(realpath "$1")
 run=$2
 candidate=$3
+existing_profiles=${4:-}
+measured_source=${5:-}
+earlier_seconds=${6:-0}
 [[ "$run" =~ ^m3-a1004-[0-9]{8}T[0-9]{6}Z$ && "$candidate" =~ ^[a-f0-9]{40}$ ]]
 control="$root/control/$run"
 formal="$root/runs/m3/$run"
@@ -20,6 +23,15 @@ python="$root/env/train/bin/python"
 test "$(<"$code/.m3-code-commit")" = "$candidate"
 test ! -e "$trial"
 test ! -e "$formal/TRAINING_COMPLETE.json"
+if [[ -n "$existing_profiles" ]]; then
+    existing_profiles=$(realpath -e "$existing_profiles")
+    measured_source=$(realpath -e "$measured_source")
+    [[ "$existing_profiles" == "$root/runs/m3-profile/$run/"* ]]
+    [[ "$measured_source" == "$formal/checkpoints/step-"* ]]
+    [[ "$earlier_seconds" =~ ^[0-9]+$ ]]
+    test -s "$existing_profiles/reference/profile.json"
+    test -s "$existing_profiles/overlap-only/profile.json"
+fi
 mkdir "$result"
 cp "$control/execution.json" "$result/original-execution.json"
 cp "$control/profile-evidence.json" "$result/original-evidence.json"
@@ -98,21 +110,28 @@ print(pointer["step"], source)
 PY
 )
 
-status PROFILING_FROM_CHECKPOINT
-flock -w 30 "$control/gpu.lock" timeout --signal=TERM --kill-after=30s 12m \
-    "$python" -u -m torch.distributed.run --standalone --nnodes=1 --nproc_per_node=4 \
-    "$code/scripts/profile_m2_a1004.py" --trace-dir "$result/trace" --trace-update 3 -- \
-    --data-config "$bundle/training.json" --view "$bundle/native.sqlite" \
-    --execution-config "$result/original-execution.json" --model "$base" \
-    --provenance "$m1/base-model-manifest.json" --m1-frozen "$m1/manifest.json" \
-    --initializer-reference "$root/ops/m1-reference" --environment "$root/ops/train-environment.txt" \
-    --code-commit "$candidate" --output "$trial" --m3-profile-source "$source" \
-    --profile-keep 0 --warmup-updates 3 --profile-updates 8 --profile-enforce-headroom \
-    > "$result/profile.log" 2>&1 || true
+verification=()
+if [[ -n "$existing_profiles" ]]; then
+    status VERIFYING_MEASURED_OVERLAP
+    trial="$existing_profiles"
+    verification=(--measured-source "$measured_source" --earlier-seconds "$earlier_seconds")
+else
+    status PROFILING_FROM_CHECKPOINT
+    flock -w 30 "$control/gpu.lock" timeout --signal=TERM --kill-after=30s 12m \
+        "$python" -u -m torch.distributed.run --standalone --nnodes=1 --nproc_per_node=4 \
+        "$code/scripts/profile_m2_a1004.py" --trace-dir "$result/trace" --trace-update 3 -- \
+        --data-config "$bundle/training.json" --view "$bundle/native.sqlite" \
+        --execution-config "$result/original-execution.json" --model "$base" \
+        --provenance "$m1/base-model-manifest.json" --m1-frozen "$m1/manifest.json" \
+        --initializer-reference "$root/ops/m1-reference" --environment "$root/ops/train-environment.txt" \
+        --code-commit "$candidate" --output "$trial" --m3-profile-source "$source" \
+        --profile-keep 0 --warmup-updates 3 --profile-updates 8 --profile-enforce-headroom \
+        > "$result/profile.log" 2>&1 || true
+fi
 
 python3 "$code/scripts/select_m3_checkpoint_profile.py" --profiles "$trial" --source "$source" \
     --old-evidence "$result/original-evidence.json" --formal "$formal" --output "$result" \
-    --target-code "$candidate" --paused-at "$paused_at"
+    --target-code "$candidate" --paused-at "$paused_at" "${verification[@]}"
 cat "$result/decision.json"
 provenance="$formal/provenance/checkpoint-tuning-${candidate:0:12}"
 mkdir "$provenance"
