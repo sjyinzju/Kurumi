@@ -57,13 +57,23 @@ def main():
     execution = read(args.execution)
     is_m3 = execution["stage"] == "m3"
     profiles = []
-    for keep in execution["performance"]["recompute_candidates_keep_every"]:
-        path = args.profiles / f"keep-{keep}" / "profile.json"
+    cases = execution["performance"].get("profile_cases") if is_m3 else {
+        f"keep-{keep}": {"keep": keep} for keep in execution["performance"]["recompute_candidates_keep_every"]
+    }
+    for name, trial in cases.items():
+        keep = trial["keep"]
+        path = args.profiles / name / "profile.json"
         record = read(path) if path.is_file() else None
-        if record is None and keep == 0:
+        if record is None and name == "keep-0":
             raise ValueError("The full recomputation acceptance result is missing")
         if record and (record["keep_every"] != keep or record["effective_tokens_per_second"] <= 0):
             raise ValueError(f"Invalid throughput measurement for keep_every={keep}")
+        if is_m3 and record:
+            expected = execution | {"distributed": execution["distributed"] | trial.get("distributed", {})}
+            probe = read(path.parent / "provenance" / "m1-probe.json")
+            if record["execution"] != expected or not probe["passed"]:
+                raise ValueError(f"Profile {name} differs from its declared execution or failed M1 equivalence")
+            record["case"] = name
         rejection = path.with_name("rejection.json")
         profiles.append({
             "keep_every": keep, "measurement": record,
@@ -83,6 +93,7 @@ def main():
         speedup = selected["effective_tokens_per_second"] / baseline["effective_tokens_per_second"]
         if speedup < 1.03:
             selected = baseline
+        execution = selected["execution"]
         probe = read(args.profiles / "keep-0" / "provenance" / "m1-probe.json")
         if not probe["passed"] or probe["plan_sha256"] != read(args.gb10_reference)["plan_sha256"]:
             raise ValueError("The timed M3 profile lacks the independent M1 comparison")
@@ -93,6 +104,8 @@ def main():
             "accepted_execution": execution,
             "best_observed_throughput_ratio_to_baseline": speedup,
             "minimum_speedup_to_change_baseline": 1.03,
+            "target_effective_tokens_per_second": 2500,
+            "selected_exceeds_target": selected["effective_tokens_per_second"] > 2500,
             "pack_isolation": isolation,
         }
     else:

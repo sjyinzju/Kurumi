@@ -34,7 +34,11 @@
   "performance": {
     "pack_tokens": 8960,
     "original_max_tokens": 5200,
-    "recompute_candidates_keep_every": [0, 2],
+    "profile_cases": {
+      "keep-0": {"keep": 0},
+      "local-52": {"keep": 0, "distributed": {"local_frozen_decoder_layers": 52, "prefetch_depth": 1}},
+      "local-40-keep4": {"keep": 4, "distributed": {"local_frozen_decoder_layers": 40, "prefetch_depth": 1}}
+    },
     "selected_keep_every": 0,
     "minimum_free_vram_gib": 3,
     "cpu_parameter_offload": false,

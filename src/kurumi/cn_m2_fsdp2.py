@@ -115,6 +115,10 @@ def build_sharded_model(directory, cfg, frozen, device, keep_every, *, execution
     prefetch_depth = distributed.get("prefetch_depth", 0)
     mesh_shape = distributed.get("mesh_shape")
     paired_count = distributed.get("paired_frozen_decoder_layers")
+    local_count = distributed.get("local_frozen_decoder_layers", 0)
+    if (type(local_count) is not int or local_count < 0
+            or (local_count and (paired_count is not None or mesh_shape is not None))):
+        raise ValueError("Local frozen decoder weights require standard trainable FSDP4 placement")
     if paired_count is not None and (
         type(paired_count) is not int or not 36 <= paired_count <= 40
         or mesh_shape is not None or distributed.get("layer_reshard") is not None
@@ -161,6 +165,18 @@ def build_sharded_model(directory, cfg, frozen, device, keep_every, *, execution
         # The row-major mesh shards within GPU 0/1 and 2/3 and replicates across rows.
         shard["mesh"] = init_device_mesh("cuda", tuple(mesh_shape), mesh_dim_names=("replicate", "shard"))
     paired_start = len(packed.layers) - (paired_count or 0)
+    if local_count > len(packed.layers):
+        raise ValueError("Local frozen layout exceeds the decoder layer count")
+    local_start = len(packed.layers) - local_count
+    local_parameters = {
+        param for layer in packed.layers[local_start:] for param in layer.parameters()
+        if not param.requires_grad
+    }
+    local_names = {name for name, param in model.named_parameters() if param in local_parameters}
+    if rank == 0 and local_parameters:
+        extra_bytes = sum(p.numel() * p.element_size() * 3 // 4 for p in local_parameters)
+        print(f"Frozen decoder layers {local_start} onward stay GPU-local, {extra_bytes:,} additional bytes/GPU",
+              flush=True)
     if paired_count is not None:
         if paired_start <= 0:
             raise ValueError("The paired profile requires a strict decoder subset")
@@ -180,6 +196,8 @@ def build_sharded_model(directory, cfg, frozen, device, keep_every, *, execution
         layer_shard = shard | {"reshard_after_forward": reshard.get(index, True)}
         if paired_count is not None and index >= paired_start:
             layer_shard["shard_placement_fn"] = select_paired
+        if index >= local_start:
+            layer_shard["ignored_params"] = local_parameters.intersection(layer.parameters())
         fully_shard(layer, **layer_shard)
         register_fsdp_forward_method(layer, "packed_forward")
     for module in (packed.lm.embed_tokens, packed.lm.norm, readout):
@@ -189,7 +207,7 @@ def build_sharded_model(directory, cfg, frozen, device, keep_every, *, execution
     for name, module in backbone.named_children():
         if name != "language_model" and next(module.parameters(), None) is not None:
             fully_shard(module, **shard)
-    fully_shard(model, **shard)
+    fully_shard(model, **shard, ignored_params=local_parameters or None)
 
     # Match the native checkpoint's actual buffers, including non-persistent RoPE
     # and embedding constants. Only rank zero holds the complete CPU parameters.
@@ -215,10 +233,10 @@ def build_sharded_model(directory, cfg, frozen, device, keep_every, *, execution
     ):
         raise ValueError("Unexpected trainable parameters after FSDP2 initialization")
     if any(
-        not isinstance(p, DTensor) or p.dtype != torch.bfloat16
-        for p in model.parameters() if not p.requires_grad
+        p.dtype != torch.bfloat16 or isinstance(p, DTensor) == (name in local_names)
+        for name, p in model.named_parameters() if not p.requires_grad
     ):
-        raise ValueError("Original backbone is not frozen BF16 DTensor state")
+        raise ValueError("Frozen BF16 backbone parameter placement differs from the execution config")
     if paired_count is not None:
         for parameter in trainables.values():
             if parameter.placements != (Shard(0),) or parameter.device_mesh.mesh.tolist() != [0, 1, 2, 3]:

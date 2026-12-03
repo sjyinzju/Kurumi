@@ -73,10 +73,11 @@ def option_contract(execution, cfg, profile_keep, *, resume=False):
     if (
         execution["stage"] not in ("m2", "m3") or {key: value for key, value in distributed.items()
                                       if key not in ("layer_reshard", "prefetch_depth", "mesh_shape",
-                                                     "paired_frozen_decoder_layers")} != {
+                                                     "paired_frozen_decoder_layers", "local_frozen_decoder_layers")} != {
             "backend": "nccl", "strategy": "fsdp2", "world_size": 4, "decoder_reshard_after_forward": True,
         }
         or (profile_keep is None and distributed.get("mesh_shape") is not None)
+        or ("local_frozen_decoder_layers" in distributed and not is_m3)
         or ("paired_frozen_decoder_layers" in distributed and (
             performance["minimum_free_vram_gib"] != 3
             or type(distributed["paired_frozen_decoder_layers"]) is not int
@@ -258,12 +259,16 @@ def model_probe(view, native, model, stage):
 
 @torch.no_grad()
 def check_m3_initializer(reference_dir, out, native, model, initializer):
-    reference = json.loads((reference_dir / "reference.json").read_bytes())
+    gb10 = json.loads((reference_dir / "reference.json").read_bytes())
+    reference = json.loads((reference_dir / "a100-reference.json").read_bytes())
     plan = reference_dir / "probe.plan.zlib"
     if (sha256(plan) != reference["plan_sha256"]
+            or reference["plan_sha256"] != gb10["plan_sha256"]
             or reference["m1_train_run_id"] != initializer["train_run_id"]
-            or reference["selected_epoch"] != initializer["selected_epoch"]):
-        raise ValueError("The independent GB10 probe is not bound to the sealed M1 initializer")
+            or reference["selected_epoch"] != initializer["selected_epoch"]
+            or reference["manifest_sha256"] != initializer["manifest_sha256"]
+            or reference["torch"] != torch.__version__):
+        raise ValueError("The independent A100 probe is not bound to this environment and sealed M1 initializer")
     cpu = cpu_pack(native, model.packed, deserialize(plan.read_bytes()))
     model.eval()
     model.packed.eval()
@@ -275,6 +280,10 @@ def check_m3_initializer(reference_dir, out, native, model, initializer):
     if dist.get_rank() == 0:
         write_json(out / "provenance" / "m1-probe.json", {
             "passed": True, "gb10_job_id": reference["slurm_job_id"], "plan_sha256": sha256(plan),
+            "a100_independent_max_absolute_error": (expected - actual).abs().max().item(),
+            "gb10_max_absolute_error": (
+                torch.tensor(gb10["probabilities"], dtype=torch.float32) - actual
+            ).abs().max().item(),
             "max_absolute_error": (expected - actual).abs().max().item(), "atol": 0.02, "rtol": 0.02,
         })
 
@@ -905,11 +914,12 @@ def main():
         data = execution["dataset"] if is_m3 else M2_DATA
         width, accumulation, total, boundaries, keep = option_contract(execution, cfg, args.profile_keep, resume=args.resume)
         paired = "paired_frozen_decoder_layers" in execution["distributed"]
+        local = "local_frozen_decoder_layers" in execution["distributed"]
         if paired and args.profile_timing_only and not args.profile_checkpoint:
             raise ValueError("Paired frozen profile requires a DCP and portable round trip")
         if args.profile_enforce_headroom and args.profile_keep is None:
             raise ValueError("The trial memory guard is only for isolated performance profiles")
-        if args.profile_enforce_headroom or paired:
+        if args.profile_enforce_headroom or paired or local:
             free, total_memory = torch.cuda.mem_get_info(device)
             room = free - execution["performance"]["minimum_free_vram_gib"] * (2 ** 30)
             if room <= 0:
@@ -921,7 +931,7 @@ def main():
                 raise ValueError("Supply --profile-evidence for a formal run")
             profile = json.loads(args.profile_evidence.read_bytes())
             distributed, performance = execution["distributed"], execution["performance"]
-            tuned = (paired or distributed.get("layer_reshard") is not None or distributed.get("prefetch_depth", 0)
+            tuned = (paired or local or distributed.get("layer_reshard") is not None or distributed.get("prefetch_depth", 0)
                      or performance.get("recompute_mode", "layer") != "layer"
                      or performance.get("fused_lora_add", False) or keep in (8, 12, 16))
             if (
