@@ -153,7 +153,7 @@ def build_sharded_model(directory, cfg, frozen, device, keep_every, *, execution
         for adapter in adapters.values():
             adapter.fused_update_add = True
     packed = family.Packed(backbone, decision.attention, checkpoint_every=1, keep_every=keep_every,
-                           recompute=recompute)
+                           recompute=recompute, long_tokens=performance.get("long_tokens", 0))
     reshard, retained_bytes = decoder_reshard_plan(packed.layers, distributed.get("layer_reshard"))
     if rank == 0 and reshard:
         print(f"Retained post-forward decoder parameters per GPU: {retained_bytes:,} bytes on layers {reshard}",

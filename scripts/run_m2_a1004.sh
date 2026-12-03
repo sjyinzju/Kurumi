@@ -116,6 +116,9 @@ else
     output="$root/runs/$stage/$run"
     args=()
     [[ ! -d "$output" ]] || args+=(--resume)
+    if [[ "$stage" == m3 && -n "${KURUMI_ADOPT_EXECUTION_STEP:-}" ]]; then
+        args+=(--adopt-execution "$KURUMI_ADOPT_EXECUTION_STEP")
+    fi
     "${torchrun[@]}" "$trainer" "${common[@]}" --execution-config "$execution" --output "$output" \
         --profile-evidence "$controls/profile-evidence.json" "${args[@]}"
 fi

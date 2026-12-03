@@ -12,6 +12,7 @@ import shutil
 import signal
 import time
 from collections import defaultdict, deque
+from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -24,6 +25,7 @@ from kurumi.cn_efficiency_m2 import _run_hash, export_frozen_m2, record_validati
 from kurumi.cn_m2_fsdp2 import build_sharded_model, gather_export_state, verify_first_gradients
 from kurumi.m2_resume import reconcile_execution, record_verified_restore
 from kurumi.m2_selection import STATE_FIELDS
+from kurumi.m3_performance import OverlappedGradientAverage, balanced_pair
 from torch.distributed.checkpoint.state_dict import (
     StateDictOptions,
     get_state_dict,
@@ -70,6 +72,11 @@ def option_contract(execution, cfg, profile_keep, *, resume=False):
     expected_original_limit = cfg["original_max_tokens"] if is_m3 else 3199
     expected_pack_limit = 8960 if is_m3 and width == 2 else 8192
     keep = performance["selected_keep_every"] if profile_keep is None else profile_keep
+    long_tokens = performance.get("long_tokens", 0)
+    balance = performance.get("balanced_rank_packs", False)
+    overlap = performance.get("overlap_gradients", False)
+    eligible_m3 = is_m3 and distributed.get("replicated_trainables") and (width, accumulation) == (2, 1)
+    allowed_keep = (0, 4, 2, 8, 12, 16, 20, 30) if eligible_m3 else (0, 4, 2, 8, 12, 16)
     if (
         execution["stage"] not in ("m2", "m3") or {key: value for key, value in distributed.items()
                                       if key not in ("layer_reshard", "prefetch_depth", "mesh_shape",
@@ -96,8 +103,11 @@ def option_contract(execution, cfg, profile_keep, *, resume=False):
         or optimization["lora_lr"] != cfg["lora"]["lr"]
         or optimization["readout_lr"] != cfg["readout"]["lr"]
         or optimization["warmup_fraction"] != cfg["schedule"]["warmup_fraction"]
-        or keep not in (0, 4, 2, 8, 12, 16) or performance["pack_tokens"] != expected_pack_limit
+        or keep not in allowed_keep or performance["pack_tokens"] != expected_pack_limit
         or performance["original_max_tokens"] != expected_original_limit
+        or type(balance) is not bool or type(overlap) is not bool
+        or type(long_tokens) is not int or not 0 <= long_tokens <= expected_pack_limit
+        or ((balance or overlap or long_tokens) and not eligible_m3)
         or any(performance[key] for key in ("cpu_parameter_offload", "optimizer_offload", "full_model_compile"))
     ):
         raise ValueError("Execution config does not match the sealed four-rank contract")
@@ -114,13 +124,13 @@ def native_group(view, rows, pack_limit, original_limit):
 
 
 def ordered_windows(view, segment, rank, width, accumulation, cursor=-1, *,
-                    pack_limit=8192, original_limit=3199):
+                    pack_limit=8192, original_limit=3199, balanced=False):
     for rows in view.rows(segment, 8, start=cursor):
         if len(rows) != 8:
             raise ValueError(f"{segment} leaves an incomplete global batch")
         for microstep in range(accumulation):
             start = (4 * microstep + rank) * width
-            local = rows[start:start + width]
+            local = balanced_pair(view, rows, rank) if balanced else rows[start:start + width]
             yield native_group(view, local, pack_limit, original_limit), rows[-1][0]
 
 
@@ -609,6 +619,26 @@ def average_replicated_gradients(parameters):
         parameter.grad = average.view_as(parameter)
 
 
+def profile_probe(group, logits, scores, trainables, model, rank):
+    rows = list(zip([item[0] for item in group], logits.detach().softmax(-1).cpu().tolist(),
+                    scores.detach().cpu().tolist(), strict=True))
+    gathered = [None] * dist.get_world_size()
+    dist.all_gather_object(gathered, rows)
+    norms = verify_first_gradients(trainables, model, replicated=True)
+    if rank != 0:
+        return None
+    samples = []
+    for name in sorted(trainables):
+        values = trainables[name].grad.flatten()
+        stride = max(1, values.numel() // 16)
+        samples.append(values[::stride][:16])
+    return {
+        "rows": sorted(row for local in gathered for row in local),
+        "gradient_norms": norms,
+        "gradient_sample": torch.cat(samples).cpu().tolist(),
+    }
+
+
 def train(args, view, native, model, adapters, trainables, cfg, identity,
           metadata, rank, device, width, accumulation, total, boundaries, resume_plan):
     out = args.output
@@ -620,6 +650,10 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
     is_m3 = identity["execution"]["stage"] == "m3"
     replicated = identity["execution"]["distributed"].get("replicated_trainables", False)
     performance = identity["execution"]["performance"]
+    profile_source = args.m3_profile_source is not None
+    probes = []
+    gradient_average = (OverlappedGradientAverage(trainables.values())
+                        if performance.get("overlap_gradients") else None)
     pack_limit = performance["pack_tokens"]
     original_limit = performance["original_max_tokens"]
     previous, restore_identity, baseline_identity = resume_plan
@@ -633,9 +667,11 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
             if rank == 0:
                 record_verified_restore(out, baseline_identity, identity, step, cursor)
             dist.barrier()
-        if paired_formal and restore_identity != identity:
+        if (paired_formal or is_m3 and not profile_source) and restore_identity != identity:
             first_paired_update = step + 1
-    if is_m3 and step in boundaries:
+    if profile_source:
+        totals = {"effective_tokens": 0, "training_seconds": 0.0}
+    if is_m3 and args.profile_keep is None and step in boundaries:
         export_intermediate(args, view, native, model, adapters, identity, rank, step)
     if step == total:
         if rank == 0:
@@ -653,16 +689,20 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
     model.train()
     model.packed.train()
     if args.profile_keep is not None:
-        if is_m3 and width == 2 and args.profile_keep == 0:
+        if is_m3 and width == 2 and args.profile_keep == 0 and not profile_source:
             check_m3_pack_isolation(view, native, model, out, pack_limit, original_limit)
         if not is_m3 and args.profile_keep == 0 and not args.profile_timing_only:
             probe_dir = out / "initial-m1"
             if rank == 0:
                 probe_dir.mkdir()
             model_probe(view, native, model, probe_dir)
+        if profile_source:
+            optimizer.zero_grad(set_to_none=True)
+            torch.cuda.empty_cache()
         torch.cuda.reset_peak_memory_stats(device)
     fixtures = ordered_windows(view, "fit", rank, width, accumulation, cursor,
-                               pack_limit=pack_limit, original_limit=original_limit)
+                               pack_limit=pack_limit, original_limit=original_limit,
+                               balanced=performance.get("balanced_rank_packs", False))
     if args.profile_keep is not None:
         from itertools import chain, islice
 
@@ -672,9 +712,17 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
             "SELECT r.n,r.id,r.targets,r.weight,r.baseline,r.compact FROM rows r "
             "JOIN plans p ON r.compact=p.key WHERE segment='fit' ORDER BY p.tokens DESC,r.n LIMIT 8",
         ).fetchall()
+        heavy_batches = [longest]
+        if profile_source:
+            heavy_batches.append(view.db.execute(
+                "SELECT r.n,r.id,r.targets,r.weight,r.baseline,r.compact FROM rows r "
+                "JOIN plans p ON r.compact=p.key WHERE segment='fit' AND p.tokens<=4025 "
+                "ORDER BY p.tokens DESC,r.n LIMIT 8",
+            ).fetchall())
         heavy = (
-            (native_group(view, longest[(4 * micro + rank) * width : (4 * micro + rank + 1) * width],
+            (native_group(view, rows[(4 * micro + rank) * width : (4 * micro + rank + 1) * width],
                           pack_limit, original_limit), -1)
+            for rows in heavy_batches
             for micro in range(accumulation)
         )
         fixtures = chain(heavy, fixtures)
@@ -682,20 +730,22 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
     window = torch.zeros(8, device=device, dtype=torch.float64)
     scale = dist.get_world_size() / (8 * view.manifest["mean_fit_weight"])
     log_every = 20
-    stop_at = total if args.profile_keep is None else args.warmup_updates + args.profile_updates + 1
-    measurement_start = 0 if args.profile_keep is None else args.warmup_updates + 1
+    stop_at = total if args.profile_keep is None else step + args.warmup_updates + args.profile_updates + 1
+    measurement_start = 0 if args.profile_keep is None else step + args.warmup_updates + 1
     start_step = step
     first_norms = None
     save_seconds = identity["execution"]["persistence"]["checkpoint_seconds"]
     torch.cuda.synchronize(device)
     last_save = window_start = time.monotonic()
-    for index, (_, (target, weights, prepared, _, work), current_cursor) in enumerate(
+    for index, (group, (target, weights, prepared, _, work), current_cursor) in enumerate(
         prefetch(view, native, model, fixtures, pack_limit),
     ):
         micro = index % accumulation
         final_micro = micro + 1 == accumulation
         if micro == 0:
             optimizer.zero_grad(set_to_none=True)
+            if gradient_average is not None:
+                gradient_average.start()
         if accumulation > 1 and not replicated:
             model.set_requires_gradient_sync(final_micro)
             model.set_is_last_backward(final_micro)
@@ -716,8 +766,14 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
             window[7] += work["cpu_wait_seconds"]
         if not final_micro:
             continue
-        if replicated:
+        if gradient_average is not None:
+            gradient_average.finish()
+        elif replicated:
             average_replicated_gradients(list(trainables.values()))
+        if profile_source and index < 3:
+            probe = profile_probe(group, logits, scores, trainables, model, rank)
+            if rank == 0:
+                probes.append(probe)
         if step == 0 or (index + 1 == accumulation and baseline_identity is not None):
             first_norms = verify_first_gradients(trainables, model, replicated=replicated)
         torch.nn.utils.clip_grad_norm_(list(trainables.values()), cfg["optimizer"]["gradient_clip"],
@@ -794,10 +850,24 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
             window_start = time.monotonic()
         if stop or step == stop_at:
             break
+    if gradient_average is not None:
+        gradient_average.close()
     if stop:
         return
     if step != stop_at:
         raise ValueError(f"Expected {stop_at} optimizer updates, completed {step}")
+    if profile_source:
+        peaks = peak_memory(device)
+        if rank == 0:
+            write_json(out / "profile.json", {
+                **totals, **peaks, "source_step": int(previous.name[5:]),
+                "window_updates": args.profile_updates,
+                "effective_tokens_per_second": totals["effective_tokens"] / totals["training_seconds"],
+                "step_seconds": totals["training_seconds"] / args.profile_updates,
+                "probes": probes, "execution": identity["execution"],
+            })
+        dist.barrier()
+        return
     if args.profile_keep is not None:
         probe_path = out / "final-probe"
         if rank == 0:
@@ -899,10 +969,50 @@ def parse_args():
     parser.add_argument("--profile-timing-only", action="store_true")
     parser.add_argument("--profile-checkpoint", action="store_true")
     parser.add_argument("--profile-enforce-headroom", action="store_true")
+    parser.add_argument("--m3-profile-source", type=Path)
     args = parser.parse_args()
     if args.adopt_execution is not None and (not args.resume or args.profile_keep is not None):
         parser.error("--adopt-execution requires --resume in a formal run")
+    if args.m3_profile_source is not None and (args.resume or args.profile_keep != 0 or args.warmup_updates < 3):
+        parser.error("--m3-profile-source requires an isolated keep-0 comparison with three warmup updates")
     return args
+
+
+def profile_m3_from_checkpoint(args, view, native, model, adapters, trainables, cfg, identity,
+                               rank, device, width, accumulation, total, boundaries):
+    source = args.m3_profile_source.resolve()
+    metadata = json.loads((source / "meta.json").read_bytes())
+    old = metadata["identity"]
+    ready = json.loads((source / "READY.json").read_bytes())
+    if (old["artifact_role"] != "FORMAL"
+            or ready != {"step": metadata["step"], "run_id": old["train_run_id"]}
+            or source.name != f"step-{metadata['step']:08d}"
+            or args.output.resolve().is_relative_to(source.parent.parent)
+            or metadata["step"] + args.profile_updates + args.warmup_updates >= total):
+        raise ValueError("The performance comparison requires a sealed checkpoint and an isolated output")
+    for key in ("config", "execution", "base_provenance", "native_source_files_sha256", "view_sha256"):
+        if identity[key] != old[key]:
+            raise ValueError(f"The reference performance window differs from the sealed source: {key}")
+    cases = (
+        ("reference", {}),
+        ("balanced-overlap", {"balanced_rank_packs": True, "overlap_gradients": True}),
+        ("balanced-retain", {"balanced_rank_packs": True, "selected_keep_every": 20, "long_tokens": 8050}),
+    )
+    for label, changes in cases:
+        trial_identity = deepcopy(identity)
+        execution = trial_identity["execution"]
+        execution["performance"].update(changes)
+        keep = execution["performance"]["selected_keep_every"]
+        option_contract(execution, cfg, keep)
+        model.packed.keep_every = keep
+        model.packed.long_tokens = execution["performance"].get("long_tokens", 0)
+        trial = argparse.Namespace(**(vars(args) | {"output": args.output / label, "profile_keep": keep}))
+        if rank == 0:
+            trial.output.mkdir()
+            print(f"Profiling {label} from sealed M3 step {metadata['step']}", flush=True)
+        dist.barrier()
+        train(trial, view, native, model, adapters, trainables, cfg, trial_identity,
+              None, rank, device, width, accumulation, total, boundaries, (source, old, None))
 
 
 @record
@@ -927,6 +1037,10 @@ def main():
         cfg = json.loads(args.data_config.read_bytes())
         execution = json.loads(args.execution_config.read_bytes())
         is_m3 = execution["stage"] == "m3"
+        if args.m3_profile_source is not None and not (
+            is_m3 and execution["distributed"].get("replicated_trainables")
+        ):
+            raise ValueError("Checkpoint comparisons require replicated M3 trainables")
         data = execution["dataset"] if is_m3 else M2_DATA
         width, accumulation, total, boundaries, keep = option_contract(execution, cfg, args.profile_keep, resume=args.resume)
         paired = "paired_frozen_decoder_layers" in execution["distributed"]
@@ -949,7 +1063,8 @@ def main():
             distributed, performance = execution["distributed"], execution["performance"]
             tuned = (paired or local or distributed.get("layer_reshard") is not None or distributed.get("prefetch_depth", 0)
                      or performance.get("recompute_mode", "layer") != "layer"
-                     or performance.get("fused_lora_add", False) or keep in (8, 12, 16))
+                     or performance.get("fused_lora_add", False) or keep in (8, 12, 16, 20, 30)
+                     or performance.get("balanced_rank_packs") or performance.get("overlap_gradients"))
             if (
                 profile["selected_keep_every"] != keep or profile["run_id"] != args.output.name
                 or not profile["m1_probe"]["passed"] or not profile["distributed_gradient_check"]
@@ -966,7 +1081,7 @@ def main():
             provenance = view.manifest["provenance"]
             if (text["group"] != "GNA" or text["release"] != data["release"]
                     or provenance["text_release"] != data["release"] or provenance["text_group"] != "GNA"
-                    or args.initializer_reference is None or args.adopt_execution is not None):
+                    or args.initializer_reference is None):
                 raise ValueError("M3 requires the frozen GNA data and independent M1 reference")
         checked_native = native_identity()
         if (
@@ -1013,6 +1128,10 @@ def main():
         )
         if is_m3 and rank == 0:
             append_log(args.output, {"kind": "model_load", "seconds": time.monotonic() - load_started})
+        if args.m3_profile_source is not None:
+            profile_m3_from_checkpoint(args, view, native, model, adapters, trainables, cfg, identity,
+                                       rank, device, width, accumulation, total, boundaries)
+            return
         if is_m3 and resume_plan[0] is None:
             check_m3_initializer(args.initializer_reference, args.output, model, adapters, frozen)
         metadata = None if is_m3 else validation_metadata(args, view)

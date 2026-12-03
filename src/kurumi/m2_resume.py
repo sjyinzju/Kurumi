@@ -15,6 +15,9 @@ EXECUTION_FIELDS = {
     "distributed": {"layer_reshard", "prefetch_depth"},
     "performance": {"selected_keep_every", "recompute_mode", "fused_lora_add"},
 }
+M3_EXECUTION_FIELDS = {
+    "performance": {"selected_keep_every", "long_tokens", "balanced_rank_packs", "overlap_gradients"},
+}
 BASELINE_FILES = (
     "validation/m1-baseline/validation.json",
     "validation/m1-baseline/predictions.jsonl",
@@ -36,7 +39,8 @@ def immutable_identity(identity):
     result = deepcopy(identity)
     for key in ("code_commit", "profile_evidence_sha256", "actual_keep_every"):
         result.pop(key)
-    for section, fields in EXECUTION_FIELDS.items():
+    allowed = M3_EXECUTION_FIELDS if result["execution"].get("stage") == "m3" else EXECUTION_FIELDS
+    for section, fields in allowed.items():
         for key in fields:
             result["execution"][section].pop(key, None)
     return result
@@ -63,9 +67,11 @@ def inventory(root, names):
 
 
 def validate_source(out, original, step, db, *, baseline_identity=None):
-    boundaries = original["execution"]["optimization"]["validation_updates"]
-    if not 0 < step < boundaries[1]:
-        raise ValueError("Continuation must follow a complete update before the first M2 candidate")
+    is_m3 = original["execution"].get("stage") == "m3"
+    optimization = original["execution"]["optimization"]
+    last_source = optimization["total_updates"] if is_m3 else optimization["validation_updates"][1]
+    if not 0 < step < last_source:
+        raise ValueError("Continuation requires a complete source update in the allowed training interval")
     source = out / "checkpoints" / f"step-{step:08d}"
     ready = read_json(source / "READY.json")
     data = read_json(source / "meta.json")
@@ -84,13 +90,22 @@ def validate_source(out, original, step, db, *, baseline_identity=None):
     required = {"READY.json", "meta.json", "dcp/.metadata"} | {f"rank-{rank}.pt" for rank in range(4)}
     if not required <= names or not any(name.endswith(".distcp") for name in names):
         raise ValueError("Transition checkpoint lacks sharded model, optimizer or rank RNG state")
-    baseline = read_json(out / BASELINE_FILES[0])
-    if ((baseline["checkpoint"], baseline["update"]) != ("m1-baseline", 0)
-            or baseline["identity_sha256"] != _run_hash(baseline_identity or original)):
-        raise ValueError("Transition baseline does not belong to the original execution identity")
+    if is_m3:
+        baseline_files = ("provenance/m1-probe.json",)
+        baseline = read_json(out / baseline_files[0])
+        initializer = original["initialization"]
+        if (baseline.get("passed") is not True or baseline["selected_epoch"] != 1
+                or baseline["manifest_sha256"] != initializer["manifest_sha256"]):
+            raise ValueError("M3 continuation requires the original sealed M1 initialization")
+    else:
+        baseline_files = BASELINE_FILES
+        baseline = read_json(out / baseline_files[0])
+        if ((baseline["checkpoint"], baseline["update"]) != ("m1-baseline", 0)
+                or baseline["identity_sha256"] != _run_hash(baseline_identity or original)):
+            raise ValueError("Transition baseline does not belong to the original execution identity")
     return {
         "step": step, "cursor": data["cursor"], "checkpoint": source.relative_to(out).as_posix(),
-        "checkpoint_files_sha256": inventory(source, names), "baseline_files_sha256": inventory(out, BASELINE_FILES),
+        "checkpoint_files_sha256": inventory(source, names), "baseline_files_sha256": inventory(out, baseline_files),
     }
 
 
@@ -249,6 +264,7 @@ def reconcile_execution(out, previous, active, requested_step, profile_path, db)
     out = out.resolve()
     provenance = out / "provenance"
     original = read_json(provenance / "identity.json")
+    is_m3 = original["execution"].get("stage") == "m3"
     folder = provenance / TRANSITION_DIR
     if (provenance / FOLLOWUP_DIR).exists() or followup_requested(active["execution"]):
         if not folder.is_dir():
@@ -275,7 +291,7 @@ def reconcile_execution(out, previous, active, requested_step, profile_path, db)
     else:
         if requested_step is None or latest["step"] != requested_step:
             raise ValueError("Use --adopt-execution with the exact latest complete source update")
-        if any((out / "validation").glob("update-*")):
+        if not is_m3 and any((out / "validation").glob("update-*")):
             raise ValueError("Performance adoption requires the original M1 baseline and no M2 candidate")
         source = validate_source(out, original, requested_step, db)
         evidence_bytes = profile_path.read_bytes()
@@ -287,6 +303,10 @@ def reconcile_execution(out, previous, active, requested_step, profile_path, db)
                     "target_code_commit": active["code_commit"],
                 }):
             raise ValueError("Profile acceptance must bind the source step and both code commits")
+        if is_m3 and (evidence.get("source_parity", {}).get("passed") is not True
+                      or evidence["source_parity"]["source_step"] != requested_step
+                      or evidence["source_parity"]["source_meta_sha256"] != source["checkpoint_files_sha256"]["meta.json"]):
+            raise ValueError("M3 execution adoption requires parity measured from this exact recovery point")
         record = {"original_identity_sha256": _run_hash(original), "active_identity": active, "source": source}
         write_transition(folder, evidence_bytes, record)
 
