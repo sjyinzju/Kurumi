@@ -62,6 +62,17 @@ if operation == 'scan':
     if is_m3:
         result['milestones'] = [folder.name for folder in sorted((root / 'milestones').glob('step-*'))
                                 if step_pattern.fullmatch(folder.name) and closed(folder)]
+        log = root / 'logs/training.jsonl'
+        if log.is_file():
+            data = log.read_bytes()
+            lines = data[:data.rfind(b'\\n') + 1].splitlines()
+            updates = [row for row in map(json.loads, lines) if row.get('kind') == 'training']
+            if updates:
+                result['progress'] = {
+                    'step': updates[-1]['step'], 'training_originals': updates[-1]['training_originals'],
+                    'effective_tokens': sum(row['effective_tokens'] for row in updates),
+                    'seconds': sum(row['seconds'] for row in updates), 'recent': updates[-5:],
+                }
     print(json.dumps(result))
     sys.exit(0)
 if operation == 'final' and seal is not None:

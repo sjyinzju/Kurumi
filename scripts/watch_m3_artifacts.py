@@ -99,6 +99,11 @@ def watch(args, config, api):
             with connect() as client:
                 while True:
                     scan = inspect_source(client, source, run_id, "scan")
+                    progress = scan.get("progress")
+                    progress_path = spool / "progress.json"
+                    if progress and (not progress_path.is_file()
+                                     or json.loads(progress_path.read_bytes())["step"] != progress["step"]):
+                        atomic_json(progress_path, {"run_id": run_id, "observed_utc": now(), **progress})
                     for step in scan["milestones"]:
                         receipt = receipts / f"{step}.json"
                         if step not in STAGES:
