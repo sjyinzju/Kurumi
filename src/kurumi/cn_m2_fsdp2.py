@@ -244,7 +244,7 @@ def build_sharded_model(directory, cfg, frozen, device, keep_every, *, execution
             if source_model is not None:
                 with torch.no_grad():
                     parameter.copy_(source_state.pop(name))
-            dist.broadcast(parameter, src=0)
+            dist.broadcast(parameter.detach(), src=0)
     incompatible = set_model_state_dict(
         model, source_state,
         options=StateDictOptions(full_state_dict=True, broadcast_from_rank0=True, strict=not local_names),
