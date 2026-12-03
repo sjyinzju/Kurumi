@@ -129,7 +129,7 @@ def watch(args, config, api):
                     time.sleep(30)
         except Exception as exc:
             response = getattr(exc, "response", None)
-            detail = getattr(response, "status_code", None) if response is not None else str(exc).splitlines()[0][:180]
+            detail = getattr(response, "status_code", None) if response is not None else str(exc).partition("\n")[0][:180]
             print(f"{now()} stage sync paused after {type(exc).__name__}: {detail}", flush=True)
         time.sleep(30)
 
