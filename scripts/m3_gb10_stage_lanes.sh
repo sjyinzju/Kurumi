@@ -43,12 +43,17 @@ fi
 [[ ! -e $stop ]] || exit 0
 test -s "$target/EVALUATION_COMPLETE.json"
 
-if [[ ${stage##*/} == step-00007500 && $condition == GNA && ! -s $stage/M2-GNA/EVALUATION_COMPLETE.json ]]; then
-    "${runner[@]}" --output "$stage/M2-GNA" --condition GNA \
-        --m2-control "$root/runs/benchmarks/m2-step7500-20261130/gb10-received.json"
-    [[ ! -e $stop ]] || exit 0
-    test -s "$stage/M2-GNA/EVALUATION_COMPLETE.json"
+if [[ ${stage##*/} == step-00007500 ]]; then
+    (
+        if flock -n 7 && [[ ! -e $stop && ! -s $stage/M2-GNA/EVALUATION_COMPLETE.json ]]; then
+            "${runner[@]}" --output "$stage/M2-GNA" --condition GNA \
+                --m2-control "$root/runs/benchmarks/m2-step7500-20261130/gb10-received.json"
+            [[ ! -e $stop ]] || exit 0
+            test -s "$stage/M2-GNA/EVALUATION_COMPLETE.json"
+        fi
+    ) 7>"$stage/ashare-M2-GNA.lock"
 fi
+[[ ! -e $stop ]] || exit 0
 
 exec 8>"$stage/ashare-complete.lock"
 flock 8
