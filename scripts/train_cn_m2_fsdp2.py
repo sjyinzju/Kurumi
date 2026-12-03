@@ -73,11 +73,12 @@ def option_contract(execution, cfg, profile_keep, *, resume=False):
     if (
         execution["stage"] not in ("m2", "m3") or {key: value for key, value in distributed.items()
                                       if key not in ("layer_reshard", "prefetch_depth", "mesh_shape",
-                                                     "paired_frozen_decoder_layers", "local_frozen_decoder_layers")} != {
+                                                     "paired_frozen_decoder_layers", "local_frozen_decoder_layers",
+                                                     "replicated_trainables")} != {
             "backend": "nccl", "strategy": "fsdp2", "world_size": 4, "decoder_reshard_after_forward": True,
         }
         or (profile_keep is None and distributed.get("mesh_shape") is not None)
-        or ("local_frozen_decoder_layers" in distributed and not is_m3)
+        or (not is_m3 and ("local_frozen_decoder_layers" in distributed or "replicated_trainables" in distributed))
         or ("paired_frozen_decoder_layers" in distributed and (
             performance["minimum_free_vram_gib"] != 3
             or type(distributed["paired_frozen_decoder_layers"]) is not int
@@ -596,6 +597,18 @@ def finalize_m3(out, identity, totals, boundaries):
     })
 
 
+@torch.no_grad()
+def average_replicated_gradients(parameters):
+    gradients = [parameter.grad for parameter in parameters]
+    if any(gradient is None or gradient.dtype != torch.float32 for gradient in gradients):
+        raise ValueError("Every replicated trainable must contribute an FP32 gradient")
+    flat = torch.cat([gradient.reshape(-1) for gradient in gradients])
+    dist.all_reduce(flat, op=dist.ReduceOp.AVG)
+    views = flat.split([gradient.numel() for gradient in gradients])
+    for parameter, average in zip(parameters, views, strict=True):
+        parameter.grad = average.view_as(parameter)
+
+
 def train(args, view, native, model, adapters, trainables, cfg, identity,
           metadata, rank, device, width, accumulation, total, boundaries, resume_plan):
     out = args.output
@@ -605,6 +618,7 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
     step, cursor = 0, -1
     totals = {"effective_tokens": 0, "training_seconds": 0.0}
     is_m3 = identity["execution"]["stage"] == "m3"
+    replicated = identity["execution"]["distributed"].get("replicated_trainables", False)
     performance = identity["execution"]["performance"]
     pack_limit = performance["pack_tokens"]
     original_limit = performance["original_max_tokens"]
@@ -682,7 +696,7 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
         final_micro = micro + 1 == accumulation
         if micro == 0:
             optimizer.zero_grad(set_to_none=True)
-        if accumulation > 1:
+        if accumulation > 1 and not replicated:
             model.set_requires_gradient_sync(final_micro)
             model.set_is_last_backward(final_micro)
         logits = logits_for(model, prepared, width)
@@ -702,8 +716,10 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
             window[7] += work["cpu_wait_seconds"]
         if not final_micro:
             continue
+        if replicated:
+            average_replicated_gradients(list(trainables.values()))
         if step == 0 or (index + 1 == accumulation and baseline_identity is not None):
-            first_norms = verify_first_gradients(trainables, model)
+            first_norms = verify_first_gradients(trainables, model, replicated=replicated)
         torch.nn.utils.clip_grad_norm_(list(trainables.values()), cfg["optimizer"]["gradient_clip"],
                                       error_if_nonfinite=True)
         optimizer.step()
@@ -836,7 +852,8 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
         lora_names = sorted(name for name in trainables if name.endswith(".B"))
         sample_names = [lora_names[0], lora_names[len(lora_names) // 2], lora_names[-1], "readout.weight"]
         for name in sample_names:
-            full = trainables[name].detach().full_tensor().flatten()
+            local = trainables[name].detach()
+            full = (local if replicated else local.full_tensor()).flatten()
             if rank == 0:
                 stride = max(1, full.numel() // 256)
                 selected[name] = full[::stride][:256].cpu().tolist()

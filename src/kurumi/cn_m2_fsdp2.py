@@ -116,6 +116,7 @@ def build_sharded_model(directory, cfg, frozen, device, keep_every, *, execution
     mesh_shape = distributed.get("mesh_shape")
     paired_count = distributed.get("paired_frozen_decoder_layers")
     local_count = distributed.get("local_frozen_decoder_layers", 0)
+    replicated = distributed.get("replicated_trainables", False)
     if (type(local_count) is not int or local_count < 0
             or (local_count and (paired_count is not None or mesh_shape is not None))):
         raise ValueError("Local frozen decoder weights require standard trainable FSDP4 placement")
@@ -167,11 +168,19 @@ def build_sharded_model(directory, cfg, frozen, device, keep_every, *, execution
     paired_start = len(packed.layers) - (paired_count or 0)
     if local_count > len(packed.layers):
         raise ValueError("Local frozen layout exceeds the decoder layer count")
+    if type(replicated) is not bool or (replicated and (
+        local_count != len(packed.layers) or prefetch_depth or reshard
+    )):
+        raise ValueError("Replicated trainables require the full GPU-local decoder layout")
     local_start = len(packed.layers) - local_count
     local_parameters = {
         param for layer in packed.layers[local_start:] for param in layer.parameters()
         if not param.requires_grad
     }
+    if replicated:
+        local_parameters.update(param for param in model.parameters() if param.requires_grad)
+        local_parameters.update(packed.lm.embed_tokens.parameters())
+        local_parameters.update(packed.lm.norm.parameters())
     local_names = {name for name, param in model.named_parameters(remove_duplicate=False)
                    if param in local_parameters}
     if rank == 0 and local_parameters:
@@ -194,6 +203,8 @@ def build_sharded_model(directory, cfg, frozen, device, keep_every, *, execution
             print(f"Paired frozen decoder starts at layer {paired_start}, {replicated_bytes:,} additional bytes/GPU",
                   flush=True)
     for index, layer in enumerate(packed.layers):
+        if replicated:
+            continue
         layer_shard = shard | {"reshard_after_forward": reshard.get(index, True)}
         if paired_count is not None and index >= paired_start:
             layer_shard["shard_placement_fn"] = select_paired
@@ -201,8 +212,9 @@ def build_sharded_model(directory, cfg, frozen, device, keep_every, *, execution
             layer_shard["ignored_params"] = local_parameters.intersection(layer.parameters())
         fully_shard(layer, **layer_shard)
         register_fsdp_forward_method(layer, "packed_forward")
-    for module in (packed.lm.embed_tokens, packed.lm.norm, readout):
-        fully_shard(module, **shard)
+    if not replicated:
+        for module in (packed.lm.embed_tokens, packed.lm.norm, readout):
+            fully_shard(module, **shard)
     set_decoder_prefetch([packed.lm.embed_tokens, *packed.layers, packed.lm.norm, readout], prefetch_depth)
     # Keep unused vision weights in their own group, outside the actual packed forward.
     for name, module in backbone.named_children():
@@ -230,7 +242,8 @@ def build_sharded_model(directory, cfg, frozen, device, keep_every, *, execution
         for name in sorted(local_names):
             parameter = destinations[name]
             if source_model is not None:
-                parameter.copy_(source_state.pop(name))
+                with torch.no_grad():
+                    parameter.copy_(source_state.pop(name))
             dist.broadcast(parameter, src=0)
     incompatible = set_model_state_dict(
         model, source_state,
@@ -252,7 +265,7 @@ def build_sharded_model(directory, cfg, frozen, device, keep_every, *, execution
 
     trainables = {name: p for name, p in model.named_parameters() if p.requires_grad}
     if set(trainables) != expected_names or any(
-        not isinstance(p, DTensor) or p.dtype != torch.float32 for p in trainables.values()
+        isinstance(p, DTensor) == replicated or p.dtype != torch.float32 for p in trainables.values()
     ):
         raise ValueError("Unexpected trainable parameters after FSDP2 initialization")
     if any(
@@ -291,18 +304,18 @@ def gather_export_state(model, adapters):
     return cpu_adapters, SimpleNamespace(cap=model.readout.cap, state_dict=lambda: readout_weights)
 
 
-def verify_first_gradients(trainables, model):
+def verify_first_gradients(trainables, model, *, replicated=False):
     norms = {}
     for name, param in trainables.items():
-        if param.grad is None or not isinstance(param.grad, DTensor) or param.grad.dtype != torch.float32:
-            raise ValueError(f"Missing FP32 sharded gradient: {name}")
+        if param.grad is None or isinstance(param.grad, DTensor) == replicated or param.grad.dtype != torch.float32:
+            raise ValueError(f"Missing or incorrectly placed FP32 gradient: {name}")
     for kind, group in (
         ("lora_A", [p for name, p in trainables.items() if name.endswith(".A")]),
         ("lora_B", [p for name, p in trainables.items() if name.endswith(".B")]),
         ("readout", [trainables["readout.weight"]]),
     ):
         norm = torch.nn.utils.get_total_norm([p.grad for p in group], error_if_nonfinite=True)
-        norms[kind] = float(norm.full_tensor())
+        norms[kind] = float(norm.full_tensor() if isinstance(norm, DTensor) else norm)
         if norms[kind] <= 0:
             raise ValueError(f"Zero first-update gradient: {kind}")
     if any(p.grad is not None for p in model.parameters() if not p.requires_grad):
