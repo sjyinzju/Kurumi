@@ -43,6 +43,7 @@ def probe_parity(reference, candidate):
         "mean_absolute_loss_delta": math.fsum(loss) / len(loss),
         "max_relative_gradient_norm_delta": max_relative_norm,
         "gradient_sample_cosine": cosine,
+        "relative_reduction_error": candidate["relative_reduction_error"],
     }
     result["passed"] = (
         result["max_absolute_probability_delta"] <= 0.02
@@ -52,6 +53,16 @@ def probe_parity(reference, candidate):
         and cosine >= 0.999
     )
     return result
+
+
+def within_repeated_reference(candidate, repeat):
+    return (
+        candidate["max_absolute_probability_delta"] <= max(0.02, repeat["max_absolute_probability_delta"])
+        and candidate["max_absolute_loss_delta"] <= max(0.02, repeat["max_absolute_loss_delta"])
+        and candidate["mean_absolute_loss_delta"] <= max(0.002, repeat["mean_absolute_loss_delta"])
+        and candidate["max_relative_gradient_norm_delta"] <= max(0.01, repeat["max_relative_gradient_norm_delta"])
+        and candidate["gradient_sample_cosine"] >= min(0.999, repeat["gradient_sample_cosine"])
+    )
 
 
 def main():
@@ -73,6 +84,10 @@ def main():
     reference = read(reference_path)
     if reference["source_step"] != source["step"] or len(reference["probes"]) != 3:
         raise ValueError("The reference was not measured from the sealed recovery point")
+    repeat = read(args.profiles / "reference-repeat" / "profile.json")
+    if reference["source_state_sha256"] != repeat["source_state_sha256"]:
+        raise ValueError("Repeated restoration produced different initial parameters or AdamW state")
+    reference_parity = [probe_parity(a, b) for a, b in zip(reference["probes"], repeat["probes"], strict=True)]
     rows = [json.loads(line) for line in (args.formal / "logs/training.jsonl").read_text().splitlines()]
     training = [row for row in rows if row["kind"] == "training"][-8:]
     actual_rate = sum(row["effective_tokens"] for row in training) / sum(row["seconds"] for row in training)
@@ -82,22 +97,28 @@ def main():
     remaining = source_identity["execution"]["dataset"]["effective_tokens"] - source["totals"]["effective_tokens"]
     candidates = {}
     candidate_results = {}
-    for name in ("balanced-overlap", "balanced-retain"):
+    for name in ("overlap-only", "balanced-overlap"):
         path = args.profiles / name / "profile.json"
         if not path.is_file():
             candidates[name] = {"passed": False, "reason": "no complete measured window"}
             continue
         candidate = read(path)
-        if (candidate["source_step"], candidate["window_updates"], candidate["effective_tokens"]) != (
-            reference["source_step"], reference["window_updates"], reference["effective_tokens"]
+        if (candidate["source_step"], candidate["window_updates"], candidate["effective_tokens"],
+            candidate["source_state_sha256"]) != (
+            reference["source_step"], reference["window_updates"], reference["effective_tokens"],
+            reference["source_state_sha256"]
         ):
-            raise ValueError("The profile windows do not contain the same checkpoint, updates and tokens")
+            raise ValueError("The profile windows differ in source weights, AdamW, updates or tokens")
         probes = [probe_parity(a, b) for a, b in zip(reference["probes"], candidate["probes"], strict=True)]
         ratio = candidate["effective_tokens_per_second"] / reference["effective_tokens_per_second"]
         projected_rate = actual_rate * ratio
         gross = remaining / actual_rate - remaining / projected_rate
         net = gross - paused_seconds - restart_seconds
-        passed = (all(probe["passed"] for probe in probes)
+        trajectory_parity = all(probe["passed"] for probe in probes)
+        if not trajectory_parity and name == "overlap-only":
+            trajectory_parity = all(within_repeated_reference(a, b)
+                                    for a, b in zip(probes, reference_parity, strict=True))
+        passed = (trajectory_parity and all(0 <= probe["relative_reduction_error"] <= 1e-6 for probe in probes)
                   and candidate["minimum_headroom_bytes"] >= 3 * 2**30 and net > 0)
         candidates[name] = {
             "passed": passed, "parity": probes, "effective_tokens_per_second": candidate["effective_tokens_per_second"],
@@ -117,6 +138,7 @@ def main():
         "recent_formal_tokens_per_second": actual_rate, "remaining_effective_tokens": remaining,
         "measured_window_updates": reference["window_updates"], "profiles_seconds": paused_seconds,
         "estimated_restart_seconds": restart_seconds, "candidates": candidates, "winner": winner,
+        "reference_repeat_parity": reference_parity,
     })
     if winner is None:
         return
@@ -139,6 +161,7 @@ def main():
         "source_parity": {
             "passed": True, "source_step": source["step"],
             "source_meta_sha256": hashlib.sha256((args.source / "meta.json").read_bytes()).hexdigest(),
+            "source_state_sha256": candidate["source_state_sha256"],
             "training_probes": candidates[winner]["parity"],
         },
     }

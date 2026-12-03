@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -366,6 +367,8 @@ def restore(folder, model, opt, schedule, identity, device, *, verify_layout=Fal
     data = json.loads((folder / "meta.json").read_bytes())
     if data["identity"] != identity or not (folder / "READY.json").is_file():
         raise ValueError("Resume snapshot identity differs from the current run")
+    # An uninitialized AdamW must have no gradients for DCP to create its load buffers.
+    opt.zero_grad(set_to_none=True)
     model_state, optim_state = get_state_dict(model, opt, options=CHECKPOINT_OPTIONS)
     model_state = {name: model_state[name] for name, p in model.named_parameters() if p.requires_grad}
     if verify_layout:
@@ -619,7 +622,27 @@ def average_replicated_gradients(parameters):
         parameter.grad = average.view_as(parameter)
 
 
-def profile_probe(group, logits, scores, trainables, model, rank):
+def restored_state_fingerprint(trainables, optimizer, scheduler, step, rank):
+    if scheduler.last_epoch != step or any(
+        state.get("step") is None or int(state["step"]) != step
+        or "exp_avg" not in state or "exp_avg_sq" not in state
+        for state in (optimizer.state[p] for p in trainables.values())
+    ):
+        raise ValueError("Every AdamW parameter must restore its moments and exact source step")
+    if rank:
+        return None
+    digest = hashlib.sha256(json.dumps(scheduler.state_dict(), sort_keys=True).encode())
+    digest.update(torch.get_rng_state().numpy().tobytes())
+    digest.update(torch.cuda.get_rng_state().numpy().tobytes())
+    for name, parameter in sorted(trainables.items()):
+        digest.update(name.encode())
+        state = optimizer.state[parameter]
+        for tensor in (parameter, state["step"], state["exp_avg"], state["exp_avg_sq"]):
+            digest.update(tensor.detach().cpu().contiguous().numpy().tobytes())
+    return digest.hexdigest()
+
+
+def profile_probe(group, logits, scores, trainables, model, rank, reduction_error):
     rows = list(zip([item[0] for item in group], logits.detach().softmax(-1).cpu().tolist(),
                     scores.detach().cpu().tolist(), strict=True))
     gathered = [None] * dist.get_world_size()
@@ -636,6 +659,7 @@ def profile_probe(group, logits, scores, trainables, model, rank):
         "rows": sorted(row for local in gathered for row in local),
         "gradient_norms": norms,
         "gradient_sample": torch.cat(samples).cpu().tolist(),
+        "relative_reduction_error": reduction_error,
     }
 
 
@@ -651,6 +675,7 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
     replicated = identity["execution"]["distributed"].get("replicated_trainables", False)
     performance = identity["execution"]["performance"]
     profile_source = args.m3_profile_source is not None
+    source_fingerprint = None
     probes = []
     gradient_average = (OverlappedGradientAverage(trainables.values())
                         if performance.get("overlap_gradients") else None)
@@ -662,6 +687,12 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
     if previous is not None:
         step, cursor, totals = restore(previous, model, optimizer, scheduler, restore_identity, device,
                                        verify_layout=restore_identity != identity)
+        if profile_source or (is_m3 and restore_identity != identity):
+            source_fingerprint = restored_state_fingerprint(trainables, optimizer, scheduler, step, rank)
+        if is_m3 and not profile_source and restore_identity != identity and rank == 0:
+            acceptance = json.loads(args.profile_evidence.read_bytes())["source_parity"]
+            if source_fingerprint != acceptance["source_state_sha256"]:
+                raise ValueError("The resumed parameters, AdamW or RNG state differ from the measured source")
         if baseline_identity is not None:
             dist.barrier()
             if rank == 0:
@@ -766,12 +797,21 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
             window[7] += work["cpu_wait_seconds"]
         if not final_micro:
             continue
+        reduction_error = None
         if gradient_average is not None:
+            reference = None
+            if profile_source and index < 3:
+                reference = torch.cat([p.grad.reshape(-1) for p in trainables.values()])
+                dist.all_reduce(reference, op=dist.ReduceOp.AVG)
             gradient_average.finish()
+            if reference is not None:
+                result = torch.cat([p.grad.reshape(-1) for p in trainables.values()])
+                reduction_error = ((result - reference).norm() / reference.norm()).item()
+                del reference, result
         elif replicated:
             average_replicated_gradients(list(trainables.values()))
         if profile_source and index < 3:
-            probe = profile_probe(group, logits, scores, trainables, model, rank)
+            probe = profile_probe(group, logits, scores, trainables, model, rank, reduction_error)
             if rank == 0:
                 probes.append(probe)
         if step == 0 or (index + 1 == accumulation and baseline_identity is not None):
@@ -864,7 +904,7 @@ def train(args, view, native, model, adapters, trainables, cfg, identity,
                 "window_updates": args.profile_updates,
                 "effective_tokens_per_second": totals["effective_tokens"] / totals["training_seconds"],
                 "step_seconds": totals["training_seconds"] / args.profile_updates,
-                "probes": probes, "execution": identity["execution"],
+                "probes": probes, "execution": identity["execution"], "source_state_sha256": source_fingerprint,
             })
         dist.barrier()
         return
@@ -994,11 +1034,12 @@ def profile_m3_from_checkpoint(args, view, native, model, adapters, trainables, 
         if identity[key] != old[key]:
             raise ValueError(f"The reference performance window differs from the sealed source: {key}")
     cases = (
-        ("reference", {}),
-        ("balanced-overlap", {"balanced_rank_packs": True, "overlap_gradients": True}),
-        ("balanced-retain", {"balanced_rank_packs": True, "selected_keep_every": 20, "long_tokens": 8050}),
+        ("reference", {}, args.profile_updates),
+        ("reference-repeat", {}, 1),
+        ("overlap-only", {"overlap_gradients": True}, args.profile_updates),
+        ("balanced-overlap", {"balanced_rank_packs": True, "overlap_gradients": True}, args.profile_updates),
     )
-    for label, changes in cases:
+    for label, changes, updates in cases:
         trial_identity = deepcopy(identity)
         execution = trial_identity["execution"]
         execution["performance"].update(changes)
@@ -1006,7 +1047,9 @@ def profile_m3_from_checkpoint(args, view, native, model, adapters, trainables, 
         option_contract(execution, cfg, keep)
         model.packed.keep_every = keep
         model.packed.long_tokens = execution["performance"].get("long_tokens", 0)
-        trial = argparse.Namespace(**(vars(args) | {"output": args.output / label, "profile_keep": keep}))
+        trial = argparse.Namespace(**(vars(args) | {
+            "output": args.output / label, "profile_keep": keep, "profile_updates": updates,
+        }))
         if rank == 0:
             (trial.output / "logs").mkdir(parents=True)
             print(f"Profiling {label} from sealed M3 step {metadata['step']}", flush=True)
