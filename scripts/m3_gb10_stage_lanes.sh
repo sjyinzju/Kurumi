@@ -9,20 +9,44 @@ root=/home/shijunyu/kurumi-research
 receipt="$stage/gb10-received.json"
 test -s "$receipt"
 
+prior="$run/stages/step-00002500"
+final="$run/stages/step-00007500"
+restart=${SLURM_RESTART_COUNT:-0}
+priority_external=false
+if [[ ${stage##*/} == step-00004800 &&
+      -s $prior/ashare-complete.json && -s $prior/external-complete.json &&
+      -s $final/gb10-received.json && ! -s $final/external-complete.json ]]; then
+    priority_external=true
+fi
+
 case "$lane" in
-    ashare) condition=GNA ;;
+    ashare)
+        condition=GNA
+        if $priority_external && [[ -s $stage/GNA/EVALUATION_COMPLETE.json ]]; then
+            condition=G0
+        fi
+        ;;
+    ashare-g0) condition=G0 ;;
     external)
-        bash "$(dirname "$0")/m3_gb10_lane-base.sh" "$run" "$code" "$stage" external
+        worker="$(dirname "$0")/m3_gb10_lane-base.sh"
+        if $priority_external; then
+            external_stop="$stage/stop-external-$SLURM_JOB_ID.$restart"
+            [[ ! -e $external_stop ]] || exit 0
+            printf 'Job %s restart %s is running step-00007500 external benchmarks\n' "$SLURM_JOB_ID" "$restart"
+            bash "$worker" "$run" "$code" "$final" external "$external_stop" >> "$final/priority-external.log" 2>&1
+            [[ -s $final/external-complete.json ]] || exit 0
+        fi
+        bash "$worker" "$run" "$code" "$stage" external
         [[ -s $stage/external-complete.json ]] || exit 0
         condition=G0
         ;;
     *) exit 2 ;;
 esac
 
-stop="$stage/stop-ashare-$SLURM_JOB_ID.${SLURM_RESTART_COUNT:-0}"
+stop="$stage/stop-ashare-$SLURM_JOB_ID.$restart"
 [[ ! -e $stop ]] || exit 0
 exec 9>"$stage/ashare-$condition.lock"
-flock -n 9
+flock -n 9 || exit 0
 cd "$code"
 set +u
 source "$root/activate.sh"
@@ -42,6 +66,11 @@ if [[ ! -s $target/EVALUATION_COMPLETE.json ]]; then
 fi
 [[ ! -e $stop ]] || exit 0
 test -s "$target/EVALUATION_COMPLETE.json"
+
+if $priority_external && [[ $lane == ashare && $condition == GNA && ! -s $stage/G0/EVALUATION_COMPLETE.json ]]; then
+    exec 9>&-
+    exec bash "$0" "$run" "$code" "$stage" ashare-g0
+fi
 
 if [[ ${stage##*/} == step-00007500 ]]; then
     (

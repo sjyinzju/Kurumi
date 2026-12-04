@@ -50,6 +50,8 @@ def summary(results, spool):
             external = list(csv.DictReader(stream))
         pi = read(ext / 'pi_round2_full/replay/rounds/round2/full/policies.json')['policies']
         jobs = read(root / 'jobs.json')
+        external_completion = read(root / 'external-complete.json')
+        jobs['jobs']['external'] = external_completion.get('slurm_job_id', jobs['jobs']['external'])
         stages.append({'step': int(step[5:]), 'training_originals': jobs['published']['training_originals'],
                        'model_commit': model, 'model_path': jobs['published']['path'],
                        'evaluation_commit': publication['evaluation_commit'], 'evaluation_path': publication['path'],
