@@ -13,7 +13,7 @@ prior="$run/stages/step-00002500"
 final="$run/stages/step-00007500"
 restart=${SLURM_RESTART_COUNT:-0}
 priority_external=false
-if [[ ${stage##*/} == step-00004800 &&
+if [[ ( ${stage##*/} == step-00004800 || $stage == "$final" ) &&
       -s $prior/ashare-complete.json && -s $prior/external-complete.json &&
       -s $final/gb10-received.json && ! -s $final/external-complete.json ]]; then
     priority_external=true

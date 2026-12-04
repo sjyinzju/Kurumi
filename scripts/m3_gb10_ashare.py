@@ -103,7 +103,7 @@ def infer_test_tail(args, lock, receipt, load_identity):
                      cohorts=('test_remaining',), identity_loader=load_identity)
 
 
-def merge_test_tail(folder, receipt, rows):
+def merge_test_tail(folder, receipt, view, rows):
     tail = folder.with_name('holdout-tail')
     completion = tail / 'complete.json'
     merged = folder / 'tail-merge.json'
@@ -113,13 +113,17 @@ def merge_test_tail(folder, receipt, rows):
     begin = request['begin']
     if request['published'] != receipt or not 0 < begin < len(rows) or begin % 256:
         raise ValueError('The test tail does not match the frozen evaluation cohort')
-    expected = {row[1]: row[-1] for row in rows[begin:]}
     source = tail / 'predictions.sqlite'
     complete = read(completion)
-    if complete['counts'] != {'test_remaining': len(expected)} or file_sha(source) != complete['ledger_sha256']:
+    if complete['counts'] != {'test_remaining': len(rows) - begin} or file_sha(source) != complete['ledger_sha256']:
         raise ValueError('The test tail predictions are incomplete or changed')
-    if read(tail / 'profile.json') != read(folder / 'profile.json'):
+    profile = read(folder / 'profile.json')
+    if read(tail / 'profile.json') != profile:
         raise ValueError('The test tail used a different packing or attention profile')
+    expected = {}
+    for start in range(begin, len(rows), 256):
+        groups = view.batches(rows[start:start + 256], 'compact', profile['chosen']['pack_tokens'], optimize=True)
+        expected.update((row[1], row[-1]) for group in groups for row in group)
 
     with closing(sqlite3.connect(source.resolve().as_uri() + '?mode=ro', uri=True)) as extra:
         identity = extra.execute('SELECT data FROM identity').fetchall()
@@ -162,7 +166,7 @@ def holdout(args, lock, receipt, tag, load_identity):
     view, cohorts, inputs = runner.inputs(source, args.lock, lock)
     try:
         try:
-            merge_test_tail(folder, receipt, cohorts['test_remaining'])
+            merge_test_tail(folder, receipt, view, cohorts['test_remaining'])
         except (ValueError, sqlite3.Error) as error:
             print(f'Test tail skipped: {error}', flush=True)
         runner.infer(args, folder, view, cohorts, lock, inputs, identity_loader=load_identity)
