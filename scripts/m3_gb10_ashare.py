@@ -1,0 +1,142 @@
+#!/usr/bin/env python
+"""Run the fixed M3 validation and A-share v1 evaluation from a published stage."""
+
+import argparse
+import hashlib
+import json
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+import numpy as np
+import pyarrow.parquet as pq
+from scipy.special import log_softmax
+
+import infer_m2_final_ashare as runner
+from infer_m2_final_validation import MASK_COUNTS, ORDER_SHA
+from kurumi.cn_efficiency_data_v2 import CLASSES, file_sha
+from kurumi.m1_model import write_json
+from kurumi.numeric_math import HORIZONS
+from m3_gb10_identity import match_base, receive
+from score_ashare_return_benchmark import collect, fit_temperatures, metrics_rows, save_predictions
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def load_m3(root, model, lock, view, receipt_path, pin):
+    base, _, original = runner.load_identity(root, 'm0', lock, view, None, None)
+    frozen, receipt = receive(receipt_path)
+    if receipt['model_commit'] != pin or model != f"m3-step-{receipt['step']:08d}":
+        raise ValueError('The scheduled checkpoint differs from its published commit')
+    match_base(frozen, original, original['native_revision'], view.manifest['native_source_files_sha256'])
+    original['published'] = receipt
+    return base, frozen, original
+
+
+def validate(args, lock, receipt, tag, load_identity):
+    folder = args.output / 'validation'
+    result_path = folder / 'metrics.json'
+    if result_path.is_file():
+        result = read(result_path)
+        if (result['published'], result['input_condition'], result['originals']) != (receipt, args.condition, 3000):
+            raise ValueError('Saved validation metrics refer to a different stage or cohort')
+        return not args.stop.exists()
+
+    filename = args.run / 'validation' / f'validation-{args.condition}.sqlite'
+    sealed = read(args.run / 'validation/inputs.json')['inputs'][args.condition]
+    if file_sha(filename) != sealed['sha256']:
+        raise ValueError('Changed fixed validation cache')
+    folder.mkdir(parents=True, exist_ok=True)
+    view = runner.View(filename)
+    with closing(view.db):
+        rows = [row for block in view.rows('confirm', 256) for row in block]
+        ids = [row[1] for row in rows]
+        targets = np.asarray([json.loads(row[2]) for row in rows])
+        if (len(ids) != 3000 or hashlib.sha256('\n'.join(ids).encode()).hexdigest() != ORDER_SHA
+                or (targets >= 0).sum(axis=0).tolist() != MASK_COUNTS
+                or view.manifest['evaluation_subset']['source_native_sha256'] != sealed['source_native_sha256']):
+            raise ValueError('Fixed validation IDs, masks or source differ')
+        runner.infer(args, folder, view, {'fixed_validation': rows}, lock, {**sealed, 'input_condition': args.condition},
+                     cohorts=('fixed_validation',), identity_loader=load_identity)
+    if args.stop.exists() or not (folder / 'complete.json').is_file():
+        return False
+    complete = read(folder / 'complete.json')
+    path = folder / 'predictions.sqlite'
+    if complete['counts'] != {'fixed_validation': 3000} or file_sha(path) != complete['ledger_sha256']:
+        raise ValueError('Incomplete GB10 validation predictions')
+    with closing(sqlite3.connect(path)) as ledger:
+        logits = dict(ledger.execute('SELECT sample_id,logits FROM predictions'))
+    if set(ids) != logits.keys():
+        raise ValueError('Validation forecast IDs differ from the fixed cohort')
+    logp = log_softmax(np.asarray([json.loads(logits[sid]) for sid in ids], dtype=np.float64), axis=-1)
+    weight = np.asarray([row[3] for row in rows])
+    metrics = list(metrics_rows({(tag, 'raw'): logp}, targets, weight, np.full(len(ids), 'unknown')))
+    write_json(result_path, {'published': receipt, 'input_condition': args.condition,
+                             'originals': 3000, 'metrics': metrics, 'throughput': complete})
+    return True
+
+
+def holdout(args, lock, receipt, tag, load_identity):
+    source = args.holdout_g0 if args.condition == 'G0' else args.run / 'holdout-gna'
+    folder = args.output / 'holdout'
+    folder.mkdir(parents=True, exist_ok=True)
+    view, cohorts, inputs = runner.inputs(source, args.lock, lock)
+    try:
+        runner.infer(args, folder, view, cohorts, lock, inputs, identity_loader=load_identity)
+        tokens = view.manifest['effective_tokens']['compact']
+    finally:
+        view.db.close()
+    if args.stop.exists() or not (folder / 'complete.json').is_file():
+        return False
+    samples = pq.read_table(source / 'samples.parquet').to_pylist()
+    targets = np.asarray([[row[k] if row[k] is not None else -1 for k in CLASSES] for row in samples])
+    weights = np.asarray([row['weight'] for row in samples])
+    cal = np.asarray([row['split'] == 'calibration' for row in samples])
+    if (int(cal.sum()), int((~cal).sum()), int((targets[~cal] >= 0).sum())) != (2000, 6000, 17971):
+        raise ValueError('Holdout cohorts differ from v1')
+    logits, records, model, _ = collect(folder, samples, inputs, tag, tokens)
+    fit = fit_temperatures(logits[cal], targets[cal], weights[cal])
+    temps = np.asarray([fit[str(h)]['temperature'] for h in HORIZONS])
+    logp = {(tag, 'raw'): log_softmax(logits, axis=-1),
+            (tag, 'calibrated'): log_softmax(logits / temps[None, :, None], axis=-1)}
+    states = np.asarray([row['market_state'] or 'unknown' for row in samples])
+    evaluation = list(metrics_rows({name: lp[~cal] for name, lp in logp.items()},
+                                   targets[~cal], weights[~cal], states[~cal]))
+    save_predictions(folder / 'predictions.parquet', samples, logits, logp, records, tag)
+    write_json(folder / 'scores.json', {'published': receipt, 'input_condition': args.condition,
+                                       'calibration': fit, 'test': evaluation, 'throughput': model['throughput']})
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('root', 'run', 'receive-receipt', 'holdout-g0', 'lock', 'output', 'stop'):
+        parser.add_argument('--' + name, type=Path, required=True)
+    parser.add_argument('--condition', choices=('G0', 'GNA'), required=True)
+    parser.add_argument('--m2-control', type=Path)
+    args = parser.parse_args()
+    _, receipt = receive(args.receive_receipt)
+    args.source_pin = receipt['model_commit']
+    args.model = f"m3-step-{receipt['step']:08d}"
+    args.priority_only = False
+    load_identity = load_m3
+    if args.m2_control:
+        if receipt['step'] != 7500 or args.condition != 'GNA':
+            raise ValueError('Run the matched M2 reference after the final M3 checkpoint on GNA')
+        older = read(args.m2_control)
+        args.model = runner.MODEL_KEY
+        args.receive_receipt = args.m2_control
+        args.source_pin = older['hf_complete_commit']
+        _, reference = runner.verify_final_received(args.m2_control, args.source_pin)
+        receipt = {'m3_comparison_stage': receipt, 'm2_reference': reference}
+        load_identity = runner.load_identity
+    lock = read(args.lock)
+    if (validate(args, lock, receipt, args.model, load_identity)
+            and holdout(args, lock, receipt, args.model, load_identity)):
+        write_json(args.output / 'EVALUATION_COMPLETE.json', {'published': receipt, 'input_condition': args.condition})
+
+
+if __name__ == '__main__':
+    main()
