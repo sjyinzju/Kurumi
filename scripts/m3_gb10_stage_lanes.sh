@@ -27,6 +27,12 @@ case "$lane" in
         fi
         ;;
     ashare-g0) condition=G0 ;;
+    test-tail)
+        [[ $stage == "$prior" && -s $stage/G0/EVALUATION_COMPLETE.json && ! -s $stage/GNA/EVALUATION_COMPLETE.json ]] || exit 0
+        restart=$6
+        export SLURM_RESTART_COUNT=$restart
+        condition=GNA
+        ;;
     external)
         worker="$(dirname "$0")/m3_gb10_lane-base.sh"
         if $priority_external; then
@@ -45,7 +51,9 @@ esac
 
 stop="$stage/stop-ashare-$SLURM_JOB_ID.$restart"
 [[ ! -e $stop ]] || exit 0
-exec 9>"$stage/ashare-$condition.lock"
+lock="$stage/ashare-$condition.lock"
+if [[ $lane == test-tail ]]; then lock="$stage/ashare-G0.lock"; fi
+exec 9>"$lock"
 flock -n 9 || exit 0
 cd "$code"
 set +u
@@ -61,6 +69,10 @@ holdout="$root/runs/benchmarks/ashare-return-v1/m0-m1-20261129/payload-d6a456d89
 runner=(python -u scripts/m3_gb10_ashare.py --root "$root" --run "$run" --receive-receipt "$receipt"
         --holdout-g0 "$holdout" --lock configs/benchmarks/ashare_return_v1.json --stop "$stop")
 target="$stage/$condition"
+if [[ $lane == test-tail ]]; then
+    "${runner[@]}" --output "$target" --condition GNA --test-tail-begin "$5"
+    exit 0
+fi
 if [[ ! -s $target/EVALUATION_COMPLETE.json ]]; then
     "${runner[@]}" --output "$target" --condition "$condition"
 fi

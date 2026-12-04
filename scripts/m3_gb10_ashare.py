@@ -78,12 +78,93 @@ def validate(args, lock, receipt, tag, load_identity):
     return True
 
 
+def infer_test_tail(args, lock, receipt, load_identity):
+    primary = args.output / 'holdout'
+    tail = args.output / 'holdout-tail'
+    if (args.output / 'EVALUATION_COMPLETE.json').is_file() or (tail / 'complete.json').is_file():
+        return
+    view, cohorts, inputs = runner.inputs(args.run / 'holdout-gna', args.lock, lock)
+    with closing(view.db):
+        begin = args.test_tail_begin
+        rows = cohorts['test_remaining']
+        if not 0 < begin < len(rows) or begin % 256:
+            raise ValueError('The test tail must start at an original 256-sample pack boundary')
+        tail.mkdir(parents=True, exist_ok=True)
+        request = {'published': receipt, 'begin': begin}
+        profile = read(primary / 'profile.json')
+        for name, record in (('request.json', request), ('profile.json', profile)):
+            path = tail / name
+            if path.is_file():
+                if read(path) != record:
+                    raise ValueError('The test tail belongs to a different model, boundary or execution')
+            else:
+                write_json(path, record)
+        runner.infer(args, tail, view, {'test_remaining': rows[begin:]}, lock, inputs,
+                     cohorts=('test_remaining',), identity_loader=load_identity)
+
+
+def merge_test_tail(folder, receipt, rows):
+    tail = folder.with_name('holdout-tail')
+    completion = tail / 'complete.json'
+    merged = folder / 'tail-merge.json'
+    if not completion.is_file() or merged.is_file() or (folder / 'complete.json').is_file():
+        return
+    request = read(tail / 'request.json')
+    begin = request['begin']
+    if request['published'] != receipt or not 0 < begin < len(rows) or begin % 256:
+        raise ValueError('The test tail does not match the frozen evaluation cohort')
+    expected = {row[1]: row[-1] for row in rows[begin:]}
+    source = tail / 'predictions.sqlite'
+    complete = read(completion)
+    if complete['counts'] != {'test_remaining': len(expected)} or file_sha(source) != complete['ledger_sha256']:
+        raise ValueError('The test tail predictions are incomplete or changed')
+    if read(tail / 'profile.json') != read(folder / 'profile.json'):
+        raise ValueError('The test tail used a different packing or attention profile')
+
+    with closing(sqlite3.connect(source.resolve().as_uri() + '?mode=ro', uri=True)) as extra:
+        identity = extra.execute('SELECT data FROM identity').fetchall()
+        batches = extra.execute('SELECT * FROM batches ORDER BY id').fetchall()
+        groups = {batch[0]: [] for batch in batches}
+        for sample, logits, tokens, batch in extra.execute('SELECT * FROM predictions'):
+            groups[batch].append((sample, logits, tokens))
+    if {sid: tokens for group in groups.values() for sid, _, tokens in group} != expected:
+        raise ValueError('The test tail does not contain its original sample IDs and token counts')
+
+    added = 0
+    with closing(sqlite3.connect(folder / 'predictions.sqlite', timeout=10)) as db:
+        db.execute('PRAGMA foreign_keys=ON')
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            if db.execute('SELECT data FROM identity').fetchall() != identity:
+                raise ValueError('The test tail differs in model, inputs, runner or hardware')
+            previous = {sid: (logits, tokens) for sid, logits, tokens in
+                        db.execute('SELECT sample_id, logits, tokens FROM predictions')}
+            for batch in batches:
+                group = groups[batch[0]]
+                if batch[1] != 'test_remaining' or len(group) != batch[5] or sum(row[2] for row in group) != batch[6]:
+                    raise ValueError('The test tail has an invalid recorded pack')
+                if any(sid in previous for sid, _, _ in group):
+                    if not all(previous.get(sid) == (logits, tokens) for sid, logits, tokens in group):
+                        raise ValueError('The redundant test pack differs from the canonical predictions')
+                    continue
+                key = db.execute('INSERT INTO batches VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)', batch[1:]).lastrowid
+                db.executemany('INSERT INTO predictions VALUES (?, ?, ?, ?)', [(*row, key) for row in group])
+                added += len(group)
+    write_json(merged, {'published': receipt, 'begin': begin, 'originals_added': added,
+                        'source_ledger_sha256': complete['ledger_sha256'], 'job': complete['job'],
+                        'node': complete['node']})
+
+
 def holdout(args, lock, receipt, tag, load_identity):
     source = args.holdout_g0 if args.condition == 'G0' else args.run / 'holdout-gna'
     folder = args.output / 'holdout'
     folder.mkdir(parents=True, exist_ok=True)
     view, cohorts, inputs = runner.inputs(source, args.lock, lock)
     try:
+        try:
+            merge_test_tail(folder, receipt, cohorts['test_remaining'])
+        except (ValueError, sqlite3.Error) as error:
+            print(f'Test tail skipped: {error}', flush=True)
         runner.infer(args, folder, view, cohorts, lock, inputs, identity_loader=load_identity)
         tokens = view.manifest['effective_tokens']['compact']
     finally:
@@ -116,6 +197,7 @@ def main():
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--condition', choices=('G0', 'GNA'), required=True)
     parser.add_argument('--m2-control', type=Path)
+    parser.add_argument('--test-tail-begin', type=int)
     args = parser.parse_args()
     _, receipt = receive(args.receive_receipt)
     args.source_pin = receipt['model_commit']
@@ -133,6 +215,12 @@ def main():
         receipt = {'m3_comparison_stage': receipt, 'm2_reference': reference}
         load_identity = runner.load_identity
     lock = read(args.lock)
+    if args.test_tail_begin is not None:
+        if args.m2_control or receipt['step'] != 2500 or args.condition != 'GNA':
+            raise ValueError('The parallel test tail is only for step 2500 GNA')
+        if validate(args, lock, receipt, args.model, load_identity):
+            infer_test_tail(args, lock, receipt, load_identity)
+        return
     if (validate(args, lock, receipt, args.model, load_identity)
             and holdout(args, lock, receipt, args.model, load_identity)):
         write_json(args.output / 'EVALUATION_COMPLETE.json', {'published': receipt, 'input_condition': args.condition})
