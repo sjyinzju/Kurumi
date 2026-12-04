@@ -95,22 +95,36 @@ if $priority_external && [[ $lane == ashare && $condition == GNA && ! -s $stage/
     exec bash "$0" "$run" "$code" "$stage" ashare-g0
 fi
 
+control="$stage/M2-GNA"
 if [[ ${stage##*/} == step-00007500 ]]; then
-    (
-        if flock -n 7 && [[ ! -e $stop && ! -s $stage/M2-GNA/EVALUATION_COMPLETE.json ]]; then
-            "${runner[@]}" --output "$stage/M2-GNA" --condition GNA \
-                --m2-control "$root/runs/benchmarks/m2-step7500-20261130/gb10-received.json"
+    reference=("${runner[@]}" --output "$control" --condition GNA
+               --m2-control "$root/runs/benchmarks/m2-step7500-20261130/gb10-received.json")
+    if [[ ! -s $control/EVALUATION_COMPLETE.json ]]; then
+        for cohort in holdout validation; do
+            result="$control/validation/metrics.json"
+            if [[ $cohort == holdout ]]; then result="$control/holdout/scores.json"; fi
+            [[ ! -s $result ]] || continue
+            (
+                if flock -n 7 && [[ ! -e $stop && ! -s $result ]]; then
+                    "${reference[@]}" --m2-control-cohort "$cohort"
+                    [[ -e $stop ]] || test -s "$result"
+                fi
+            ) 7>"$stage/ashare-M2-GNA-$cohort.lock"
             [[ ! -e $stop ]] || exit 0
-            test -s "$stage/M2-GNA/EVALUATION_COMPLETE.json"
-        fi
-    ) 7>"$stage/ashare-M2-GNA.lock"
+        done
+    fi
 fi
 [[ ! -e $stop ]] || exit 0
 
 exec 8>"$stage/ashare-complete.lock"
 flock 8
 [[ -s $stage/GNA/EVALUATION_COMPLETE.json && -s $stage/G0/EVALUATION_COMPLETE.json ]] || exit 0
-if [[ ${stage##*/} == step-00007500 && ! -s $stage/M2-GNA/EVALUATION_COMPLETE.json ]]; then exit 0; fi
+if [[ ${stage##*/} == step-00007500 && ! -s $control/EVALUATION_COMPLETE.json ]]; then
+    [[ -s $control/validation/metrics.json && -s $control/holdout/scores.json ]] || exit 0
+    "${reference[@]}"
+    [[ ! -e $stop ]] || exit 0
+    test -s "$control/EVALUATION_COMPLETE.json"
+fi
 if [[ ! -s $stage/ashare-complete.json ]]; then
     python - "$receipt" "$stage/ashare-complete.json" <<'PY'
 import json

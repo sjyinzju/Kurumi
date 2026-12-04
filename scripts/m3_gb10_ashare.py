@@ -184,6 +184,12 @@ def merge_test_tail(folder, receipt, view, rows):
 def holdout(args, lock, receipt, tag, load_identity):
     source = args.holdout_g0 if args.condition == 'G0' else args.run / 'holdout-gna'
     folder = args.output / 'holdout'
+    result_path = folder / 'scores.json'
+    if result_path.is_file():
+        result = read(result_path)
+        if (result['published'], result['input_condition']) != (receipt, args.condition):
+            raise ValueError('Saved holdout scores refer to a different stage or cohort')
+        return not args.stop.exists()
     folder.mkdir(parents=True, exist_ok=True)
     view, cohorts, inputs = runner.inputs(source, args.lock, lock)
     try:
@@ -212,9 +218,9 @@ def holdout(args, lock, receipt, tag, load_identity):
     evaluation = list(metrics_rows({name: lp[~cal] for name, lp in logp.items()},
                                    targets[~cal], weights[~cal], states[~cal]))
     save_predictions(folder / 'predictions.parquet', samples, logits, logp, records, tag)
-    write_json(folder / 'scores.json', {'published': receipt, 'input_condition': args.condition,
-                                       'lora_bf16_cache': args.lora_bf16_cache,
-                                       'calibration': fit, 'test': evaluation, 'throughput': model['throughput']})
+    write_json(result_path, {'published': receipt, 'input_condition': args.condition,
+                             'lora_bf16_cache': args.lora_bf16_cache,
+                             'calibration': fit, 'test': evaluation, 'throughput': model['throughput']})
     return True
 
 
@@ -224,8 +230,11 @@ def main():
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--condition', choices=('G0', 'GNA'), required=True)
     parser.add_argument('--m2-control', type=Path)
+    parser.add_argument('--m2-control-cohort', choices=('validation', 'holdout'))
     parser.add_argument('--test-tail-begin', type=int)
     args = parser.parse_args()
+    if args.m2_control_cohort and not args.m2_control:
+        parser.error('--m2-control-cohort requires the matched M2 reference receipt')
     _, receipt = receive(args.receive_receipt)
     args.source_pin = receipt['model_commit']
     args.model = f"m3-step-{receipt['step']:08d}"
@@ -250,6 +259,10 @@ def main():
             raise ValueError('The parallel test tail is only for step 2500 GNA')
         if validate(args, lock, receipt, args.model, load_identity):
             infer_test_tail(args, lock, receipt, load_identity)
+        return
+    if args.m2_control_cohort:
+        evaluate = validate if args.m2_control_cohort == 'validation' else holdout
+        evaluate(args, lock, receipt, args.model, load_identity)
         return
     if (validate(args, lock, receipt, args.model, load_identity)
             and holdout(args, lock, receipt, args.model, load_identity)):
