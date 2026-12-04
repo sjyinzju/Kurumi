@@ -5,6 +5,7 @@ run=$1
 code=$2
 stage=$3
 lane=$4
+shard=${6:-}
 root=/home/shijunyu/kurumi-research
 step=${stage##*/}
 receipt=$stage/gb10-received.json
@@ -17,7 +18,16 @@ esac
 stop=${5:-"$stage/stop-$lane-$SLURM_JOB_ID.${SLURM_RESTART_COUNT:-0}"}
 completion=$stage/$lane-complete.json
 [[ ! -s $completion ]] || exit 0
-exec 9>"$stage/$lane.lock"
+lock="$stage/$lane.lock"
+if [[ -n $shard ]]; then
+    case "$step:$lane:$shard" in
+        step-00007500:external:bigdata-acl|step-00007500:external:alphafin-pi) ;;
+        *) exit 2 ;;
+    esac
+    [[ ! -s $stage/external-$shard-complete.json && ! -e $stop ]] || exit 0
+    lock="$stage/external-$shard.lock"
+fi
+exec 9>"$lock"
 flock -n 9
 trap 'touch -- "$stop"' USR1
 cd "$code"
@@ -29,6 +39,12 @@ export CPATH="$headers/python3.12:$headers:$headers/aarch64-linux-gnu/python3.12
 export PYTHONPATH="$code/src:$root/runs/benchmarks/m2-final-20261128T073527Z/dependencies${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONUNBUFFERED=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TOKENIZERS_PARALLELISM=false
 export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2
+
+if [[ -n $shard ]]; then
+    export PYTHONPATH="$code/scripts:$PYTHONPATH"
+    exec python -u "$(dirname "$0")/m3_gb10_external_shard.py" --runtime "$stage/runtime.toml" \
+        --receipt "$receipt" --lane "$shard" --stop "$stop"
+fi
 
 if [[ $lane == ashare ]]; then
     (

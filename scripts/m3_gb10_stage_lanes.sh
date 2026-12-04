@@ -18,6 +18,25 @@ if [[ ${stage##*/} == step-00004800 &&
       -s $final/gb10-received.json && ! -s $final/external-complete.json ]]; then
     priority_external=true
 fi
+worker="$(dirname "$0")/m3_gb10_lane-base.sh"
+
+if $priority_external && [[ $lane == ashare || $lane == external ]]; then
+    shard=alphafin-pi
+    if [[ $lane == external ]]; then shard=bigdata-acl; fi
+    external_stop="$stage/stop-external-$SLURM_JOB_ID.$restart"
+    [[ ! -e $external_stop ]] || exit 0
+    printf 'Job %s restart %s is running step-00007500 %s\n' "$SLURM_JOB_ID" "$restart" "$shard"
+    bash "$worker" "$run" "$code" "$final" external "$external_stop" "$shard"
+    [[ ! -e $external_stop ]] || exit 0
+    test -s "$final/external-$shard-complete.json"
+    if [[ -s $final/external-bigdata-acl-complete.json && -s $final/external-alphafin-pi-complete.json ]]; then
+        (
+            flock 7
+            [[ -s $final/external-complete.json || -e $external_stop ]] ||
+                bash "$worker" "$run" "$code" "$final" external "$external_stop"
+        ) 7>"$final/external-finalize.lock"
+    fi
+fi
 
 case "$lane" in
     ashare)
@@ -34,14 +53,6 @@ case "$lane" in
         condition=GNA
         ;;
     external)
-        worker="$(dirname "$0")/m3_gb10_lane-base.sh"
-        if $priority_external; then
-            external_stop="$stage/stop-external-$SLURM_JOB_ID.$restart"
-            [[ ! -e $external_stop ]] || exit 0
-            printf 'Job %s restart %s is running step-00007500 external benchmarks\n' "$SLURM_JOB_ID" "$restart"
-            bash "$worker" "$run" "$code" "$final" external "$external_stop" >> "$final/priority-external.log" 2>&1
-            [[ -s $final/external-complete.json ]] || exit 0
-        fi
         bash "$worker" "$run" "$code" "$stage" external
         [[ -s $stage/external-complete.json ]] || exit 0
         condition=G0
