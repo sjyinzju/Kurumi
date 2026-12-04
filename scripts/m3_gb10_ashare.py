@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -103,12 +104,30 @@ def validate(args, lock, receipt, tag, load_identity):
 def infer_test_tail(args, lock, receipt, load_identity):
     primary = args.output / 'holdout'
     tail = args.output / 'holdout-tail'
-    if (args.output / 'EVALUATION_COMPLETE.json').is_file() or (tail / 'complete.json').is_file():
+    if ((args.output / 'EVALUATION_COMPLETE.json').is_file() or (primary / 'complete.json').is_file()
+            or (tail / 'complete.json').is_file()):
         return
+    request_path = tail / 'request.json'
+    current = None
+    if args.test_tail_auto and not request_path.is_file():
+        progress = primary / 'progress.json'
+        if not progress.is_file():
+            return
+        current = read(progress)
+        if current['stage'] != 'test_remaining':
+            return
     view, cohorts, inputs = runner.inputs(args.run / 'holdout-gna', args.lock, lock)
     with closing(view.db):
-        begin = args.test_tail_begin
         rows = cohorts['test_remaining']
+        begin = args.test_tail_begin
+        if args.test_tail_auto:
+            if current is None:
+                begin = read(request_path)['begin']
+            else:
+                done = current['counts']['test_remaining']
+                if len(rows) - done < 512:
+                    return
+                begin = 256 * ((done + len(rows) + 256) // 512)
         if not 0 < begin < len(rows) or begin % 256:
             raise ValueError('The test tail must start at an original 256-sample pack boundary')
         tail.mkdir(parents=True, exist_ok=True)
@@ -123,6 +142,13 @@ def infer_test_tail(args, lock, receipt, load_identity):
                 write_json(path, record)
         runner.infer(args, tail, view, {'test_remaining': rows[begin:]}, lock, inputs,
                      cohorts=('test_remaining',), identity_loader=load_identity)
+        if args.test_tail_auto and (tail / 'complete.json').is_file() and not args.stop.exists():
+            ledger = (primary / 'predictions.sqlite').resolve().as_uri() + '?mode=ro'
+            with closing(sqlite3.connect(ledger, uri=True)) as db:
+                (done,) = db.execute("SELECT COALESCE(SUM(originals), 0) FROM batches WHERE stage='test_remaining'").fetchone()
+            if len(rows) - done >= 160 and int(os.environ.get('SLURM_RESTART_COUNT', '0')) < 8:
+                runner.log('parallel_test_tail_ready', originals=len(rows) - begin, primary_remaining=len(rows) - done)
+                args.stop.touch()
 
 
 def merge_test_tail(folder, receipt, view, rows):
@@ -231,7 +257,9 @@ def main():
     parser.add_argument('--condition', choices=('G0', 'GNA'), required=True)
     parser.add_argument('--m2-control', type=Path)
     parser.add_argument('--m2-control-cohort', choices=('validation', 'holdout'))
-    parser.add_argument('--test-tail-begin', type=int)
+    tail = parser.add_mutually_exclusive_group()
+    tail.add_argument('--test-tail-begin', type=int)
+    tail.add_argument('--test-tail-auto', action='store_true')
     args = parser.parse_args()
     if args.m2_control_cohort and not args.m2_control:
         parser.error('--m2-control-cohort requires the matched M2 reference receipt')
@@ -254,9 +282,9 @@ def main():
         receipt = {'m3_comparison_stage': receipt, 'm2_reference': reference}
         load_identity = runner.load_identity
     lock = read(args.lock)
-    if args.test_tail_begin is not None:
-        if args.m2_control or receipt['step'] != 2500 or args.condition != 'GNA':
-            raise ValueError('The parallel test tail is only for step 2500 GNA')
+    if args.test_tail_begin is not None or args.test_tail_auto:
+        if args.m2_control or receipt['step'] not in (2500, 4800) or args.condition != 'GNA':
+            raise ValueError('The parallel test tail requires GNA at step 2500 or 4800')
         if validate(args, lock, receipt, args.model, load_identity):
             infer_test_tail(args, lock, receipt, load_identity)
         return

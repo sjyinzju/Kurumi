@@ -95,6 +95,13 @@ if $priority_external && [[ $lane == ashare && $condition == GNA && ! -s $stage/
     exec bash "$0" "$run" "$code" "$stage" ashare-g0
 fi
 
+if [[ ${stage##*/} == step-00004800 && $condition == G0 && ! -s $stage/GNA/EVALUATION_COMPLETE.json ]]; then
+    if ! "${runner[@]}" --output "$stage/GNA" --condition GNA --test-tail-auto; then
+        printf '%s\n' 'The primary GNA worker will finish the remaining test packs' >&2
+    fi
+    [[ ! -e $stop ]] || exit 0
+fi
+
 control="$stage/M2-GNA"
 if [[ ${stage##*/} == step-00007500 ]]; then
     reference=("${runner[@]}" --output "$control" --condition GNA
