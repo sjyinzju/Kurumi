@@ -7,15 +7,18 @@ import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from types import MethodType
 
 import numpy as np
 import pyarrow.parquet as pq
+import torch
 from scipy.special import log_softmax
+from torch.nn import functional as F
 
 import infer_m2_final_ashare as runner
 from infer_m2_final_validation import MASK_COUNTS, ORDER_SHA
 from kurumi.cn_efficiency_data_v2 import CLASSES, file_sha
-from kurumi.m1_model import write_json
+from kurumi.m1_model import LoRALinear, load_frozen, write_json
 from kurumi.numeric_math import HORIZONS
 from m3_gb10_identity import match_base, receive
 from score_ashare_return_benchmark import collect, fit_temperatures, metrics_rows, save_predictions
@@ -33,6 +36,24 @@ def load_m3(root, model, lock, view, receipt_path, pin):
     match_base(frozen, original, original['native_revision'], view.manifest['native_source_files_sha256'])
     original['published'] = receipt
     return base, frozen, original
+
+
+def load_frozen_with_cached_lora(base, frozen, device):
+    checkpoint = load_frozen(base, frozen, device)
+
+    def forward(module, x):
+        if x.dtype != torch.bfloat16:
+            return LoRALinear.forward(module, x)
+        update = F.linear(F.linear(x, module.cached_A_bf16), module.cached_B_bf16)
+        return module.base(x) + update * module.scale
+
+    for module in checkpoint.backbone.modules():
+        if isinstance(module, LoRALinear):
+            module.register_buffer('cached_A_bf16', module.A.detach().to(torch.bfloat16), persistent=False)
+            module.register_buffer('cached_B_bf16', module.B.detach().to(torch.bfloat16), persistent=False)
+            module.forward = MethodType(forward, module)
+    runner.log('cached_frozen_lora_bf16', device=str(device))
+    return checkpoint
 
 
 def validate(args, lock, receipt, tag, load_identity):
@@ -74,6 +95,7 @@ def validate(args, lock, receipt, tag, load_identity):
     weight = np.asarray([row[3] for row in rows])
     metrics = list(metrics_rows({(tag, 'raw'): logp}, targets, weight, np.full(len(ids), 'unknown')))
     write_json(result_path, {'published': receipt, 'input_condition': args.condition,
+                             'lora_bf16_cache': args.lora_bf16_cache,
                              'originals': 3000, 'metrics': metrics, 'throughput': complete})
     return True
 
@@ -191,6 +213,7 @@ def holdout(args, lock, receipt, tag, load_identity):
                                    targets[~cal], weights[~cal], states[~cal]))
     save_predictions(folder / 'predictions.parquet', samples, logits, logp, records, tag)
     write_json(folder / 'scores.json', {'published': receipt, 'input_condition': args.condition,
+                                       'lora_bf16_cache': args.lora_bf16_cache,
                                        'calibration': fit, 'test': evaluation, 'throughput': model['throughput']})
     return True
 
@@ -207,7 +230,10 @@ def main():
     args.source_pin = receipt['model_commit']
     args.model = f"m3-step-{receipt['step']:08d}"
     args.priority_only = False
+    args.lora_bf16_cache = receipt['step'] in (4800, 7500) and not args.m2_control
     load_identity = load_m3
+    if args.lora_bf16_cache:
+        runner.load_frozen = load_frozen_with_cached_lora
     if args.m2_control:
         if receipt['step'] != 7500 or args.condition != 'GNA':
             raise ValueError('Run the matched M2 reference after the final M3 checkpoint on GNA')
