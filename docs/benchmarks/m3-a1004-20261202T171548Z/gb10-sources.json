@@ -1,0 +1,42 @@
+{
+  "run_id": "m3-a1004-20261202T171548Z",
+  "verified_utc": "2026-12-04T10:03:43Z",
+  "archive": {
+    "path": "gb10-source.tar.gz",
+    "sha256": "3c587494088489e816609f71b790806da73d5fd600976b4c6b49fc0babea6b61",
+    "bytes": 258524,
+    "extract_to": "code-3c5874940884"
+  },
+  "overlays": [
+    {
+      "path": "scripts/m3_gb10_ashare.py",
+      "deployed_path": "code-3c5874940884/scripts/m3_gb10_ashare.py",
+      "sha256": "d8087396fe79e4bb3509befb196efc1036de50092749f8976dd852c794d91f95"
+    },
+    {
+      "path": "scripts/m2_step7500_pi.py",
+      "deployed_path": "code-3c5874940884/scripts/m2_step7500_pi.py",
+      "sha256": "80ebc2ebd3b00661d62e359f4a0c8f00e3d6e5f96757f6f329010fdae6285081"
+    },
+    {
+      "path": "scripts/m3_gb10_dual.slurm",
+      "deployed_path": "dispatch-dual/m3_gb10_dual.slurm",
+      "sha256": "567f7a8ca17fda6eb4693502833e49bb5925c9ab152eef19cf20bbda2558bce4"
+    },
+    {
+      "path": "scripts/m3_gb10_stage_lanes.sh",
+      "deployed_path": "dispatch-dual/m3_gb10_lane.sh",
+      "sha256": "9233cde385394dbdb191d3b6c4a02fc286cbbe3f76e955208662dd615ef7b2ad"
+    },
+    {
+      "path": "scripts/m3_gb10_lane-base.sh",
+      "deployed_path": "dispatch-dual/m3_gb10_lane-base.sh",
+      "sha256": "e713065862ce9eaa1a1662fa3fa901f93dd2513204e8b3e04d24c83ae8be0b8a"
+    },
+    {
+      "path": "scripts/m3_gb10_external_shard.py",
+      "deployed_path": "dispatch-dual/m3_gb10_external_shard.py",
+      "sha256": "4e55e039d927c937fcfe62a2b6cdc458d920190e62bb376199053f3dd46618f3"
+    }
+  ]
+}
