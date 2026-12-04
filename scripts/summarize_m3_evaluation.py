@@ -8,6 +8,9 @@ from pathlib import Path
 
 HISTORY = 'e3708a52782c6ad250e0da4ce2907b47be55cc3b'
 HISTORY_PATH = 'docs/benchmarks/m2-step7500/ashare-comparison.json'
+EXTERNAL_HISTORY_PATH = 'docs/benchmarks/m2-step7500/external-comparison.json'
+EXTERNAL = {'finben_bigdata': 1472, 'finben_acl': 3720, 'alphafin_test': 1000, 'pi_round2_full': 90}
+PI_POLICIES = ('pick>=0.5', 'pick')
 
 
 def read(path):
@@ -48,7 +51,10 @@ def summary(results, spool):
         ext = root / 'external/karpo-m3' / f'{run}-{step}'
         with (ext / 'summary.csv').open(encoding='utf-8', newline='') as stream:
             external = list(csv.DictReader(stream))
-        pi = read(ext / 'pi_round2_full/replay/rounds/round2/full/policies.json')['policies']
+        pi = read(ext / 'pi_round2_full/replay/rounds/round2/full/policies.json')
+        if ({row['benchmark_id']: int(row['success']) for row in external} != EXTERNAL
+                or (pi['decisions'], pi['questions']) != (90, 2070)):
+            raise ValueError(f'Incomplete M3 external evaluation at {step}')
         jobs = read(root / 'jobs.json')
         external_completion = read(root / 'external-complete.json')
         jobs['jobs']['external'] = external_completion.get('slurm_job_id', jobs['jobs']['external'])
@@ -56,7 +62,7 @@ def summary(results, spool):
                        'model_commit': model, 'model_path': jobs['published']['path'],
                        'evaluation_commit': publication['evaluation_commit'], 'evaluation_path': publication['path'],
                        'jobs': jobs['jobs'], 'GNA': condition(root, 'GNA', model), 'G0': condition(root, 'G0', model),
-                       'external': external, 'pi_policies': pi})
+                       'external': external, 'pi_policies': pi['policies']})
     if [row['step'] for row in stages] != [2500, 4800, 7500]:
         raise ValueError('Incomplete M3 stage set')
     best = min(stages, key=lambda stage: (stage['GNA']['validation_raw']['j'], stage['step']))
@@ -69,8 +75,18 @@ def summary(results, spool):
     models = ('m1', 'm2_step2500', 'm2_step4800', 'm2_step7500')
     historical = {name: overall([row for row in history['test'] if row['model'] == name], 'calibrated')
                   for name in models}
+    external_history = json.loads(subprocess.check_output(
+        ['git', 'show', f'{HISTORY}:{EXTERNAL_HISTORY_PATH}'], cwd=Path(__file__).resolve().parents[1],
+    ))
+    if external_history['protocol'] != 'kurumi-external-bench-v1' or any(
+        row['originals'] != EXTERNAL[row['benchmark_id']]
+        or (row['benchmark_id'] == 'pi_round2_full' and row['questions'] != 2070)
+        for row in external_history['results']
+    ):
+        raise ValueError('The historical external results use a different protocol or coverage')
     return {'run_id': run, 'best_validation_step': best['step'], 'final_step': last['step'], 'stages': stages,
             'historical_G0': historical, 'historical_commit': HISTORY,
+            'historical_external': external_history['results'],
             'matched_m2_GNA': condition(results / 'step-00007500', 'M2-GNA', last['model_commit'])}
 
 
@@ -100,6 +116,22 @@ def markdown(result):
         row = stage['G0']['test_calibrated']
         lines.append(f"| M3 第 {stage['step']} 步 | {row['j']:.5f} | {row['accuracy_7']:.2%} | {row['direction_accuracy']:.2%} |")
     lines.extend(['', f'[固定历史结果](https://github.com/sjyinzju/Kurumi/blob/{HISTORY}/{HISTORY_PATH})', '',
+                  '## 四项外部评测', '',
+                  '| 模型 | BigData22 准确率 | ACL18 准确率 | AlphaFin-Test 准确率 | PI pick>=0.5 收益 | PI pick 收益 |',
+                  '| --- | ---: | ---: | ---: | ---: | ---: |'])
+    classification = ('finben_bigdata', 'finben_acl', 'alphafin_test')
+    for name in ('m0', 'm1', 'm2_step2500', 'm2_step4800', 'm2_step7500'):
+        label = name.upper() if '_step' not in name else f"M2 第 {int(name.split('step')[1]):,} 步"
+        rows = {row.get('policy', row['benchmark_id']): row for row in result['historical_external'] if row['model'] == name}
+        values = [f"{rows[key]['accuracy']:.2%}" for key in classification]
+        values.extend(f"{rows[policy]['return_pct']:+.2f}%" for policy in PI_POLICIES)
+        lines.append(f"| {label} | " + ' | '.join(values) + ' |')
+    for stage in result['stages']:
+        rows = {row['benchmark_id']: row for row in stage['external']}
+        values = [f"{float(rows[key]['accuracy']):.2%}" for key in classification]
+        values.extend(f"{stage['pi_policies'][policy]['return_pct']:+.2f}%" for policy in PI_POLICIES)
+        lines.append(f"| M3 第 {stage['step']:,} 步 | " + ' | '.join(values) + ' |')
+    lines.extend(['', f'[固定外部评测对照](https://github.com/sjyinzju/Kurumi/blob/{HISTORY}/{EXTERNAL_HISTORY_PATH})', '',
                   '## 固定权重与评估', ''])
     base = 'https://huggingface.co/sjyinzju/Kurumi-Research/tree'
     for s in result['stages']:
