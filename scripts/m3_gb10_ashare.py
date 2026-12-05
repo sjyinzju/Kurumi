@@ -29,6 +29,35 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
+def run_inference(args, folder, view, stages, lock, files, *, identity_loader, cohorts=runner.STAGES):
+    hardware = runner.hardware
+    if args.m2_control:
+        profile = folder / 'profile.json'
+        ledger = folder / 'predictions.sqlite'
+        recorded = None
+        if profile.is_file():
+            recorded = read(profile)['identity']['runtime']
+        elif ledger.is_file():
+            with closing(sqlite3.connect(ledger.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='identity' AND type='table'").fetchone():
+                    row = db.execute('SELECT data FROM identity').fetchone()
+                    if row:
+                        recorded = json.loads(row[0])['runtime']
+        if recorded is not None:
+            runtime = hardware()
+            capacity = recorded['memory_bytes']
+            # GB10 nodes can report slightly different unified memory sizes.
+            if (runtime != recorded and abs(runtime['memory_bytes'] - capacity) <= (1 << 20)
+                    and (runtime | {'memory_bytes': capacity}) == recorded):
+                runner.log('gb10_memory_reporting', observed_bytes=runtime['memory_bytes'], recorded_bytes=capacity)
+                runtime = recorded
+            runner.hardware = lambda: runtime
+    try:
+        runner.infer(args, folder, view, stages, lock, files, cohorts=cohorts, identity_loader=identity_loader)
+    finally:
+        runner.hardware = hardware
+
+
 def load_m3(root, model, lock, view, receipt_path, pin):
     base, _, original = runner.load_identity(root, 'm0', lock, view, None, None)
     frozen, receipt = receive(receipt_path)
@@ -80,8 +109,8 @@ def validate(args, lock, receipt, tag, load_identity):
                 or (targets >= 0).sum(axis=0).tolist() != MASK_COUNTS
                 or view.manifest['evaluation_subset']['source_native_sha256'] != sealed['source_native_sha256']):
             raise ValueError('Fixed validation IDs, masks or source differ')
-        runner.infer(args, folder, view, {'fixed_validation': rows}, lock, {**sealed, 'input_condition': args.condition},
-                     cohorts=('fixed_validation',), identity_loader=load_identity)
+        run_inference(args, folder, view, {'fixed_validation': rows}, lock, {**sealed, 'input_condition': args.condition},
+                      cohorts=('fixed_validation',), identity_loader=load_identity)
     if args.stop.exists() or not (folder / 'complete.json').is_file():
         return False
     complete = read(folder / 'complete.json')
@@ -140,8 +169,8 @@ def infer_test_tail(args, lock, receipt, load_identity):
                     raise ValueError('The test tail belongs to a different model, boundary or execution')
             else:
                 write_json(path, record)
-        runner.infer(args, tail, view, {'test_remaining': rows[begin:]}, lock, inputs,
-                     cohorts=('test_remaining',), identity_loader=load_identity)
+        run_inference(args, tail, view, {'test_remaining': rows[begin:]}, lock, inputs,
+                      cohorts=('test_remaining',), identity_loader=load_identity)
         if args.test_tail_auto and (tail / 'complete.json').is_file() and not args.stop.exists():
             ledger = (primary / 'predictions.sqlite').resolve().as_uri() + '?mode=ro'
             with closing(sqlite3.connect(ledger, uri=True)) as db:
@@ -223,7 +252,7 @@ def holdout(args, lock, receipt, tag, load_identity):
             merge_test_tail(folder, receipt, view, cohorts['test_remaining'])
         except (ValueError, sqlite3.Error) as error:
             print(f'Test tail skipped: {error}', flush=True)
-        runner.infer(args, folder, view, cohorts, lock, inputs, identity_loader=load_identity)
+        run_inference(args, folder, view, cohorts, lock, inputs, identity_loader=load_identity)
         tokens = view.manifest['effective_tokens']['compact']
     finally:
         view.db.close()
