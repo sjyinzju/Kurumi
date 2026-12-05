@@ -283,8 +283,8 @@ def main():
         load_identity = runner.load_identity
     lock = read(args.lock)
     if args.test_tail_begin is not None or args.test_tail_auto:
-        if args.m2_control or receipt['step'] not in (2500, 4800) or args.condition != 'GNA':
-            raise ValueError('The parallel test tail requires GNA at step 2500 or 4800')
+        if args.condition != 'GNA' or (not args.m2_control and receipt['step'] not in (2500, 4800)):
+            raise ValueError('The parallel test tail requires GNA at M3 step 2500 or 4800, or the matched M2 control')
         if validate(args, lock, receipt, args.model, load_identity):
             infer_test_tail(args, lock, receipt, load_identity)
         return

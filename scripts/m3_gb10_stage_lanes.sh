@@ -119,6 +119,12 @@ if [[ ${stage##*/} == step-00007500 ]]; then
             ) 7>"$stage/ashare-M2-GNA-$cohort.lock"
             [[ ! -e $stop ]] || exit 0
         done
+        if [[ -s $control/validation/metrics.json && ! -s $control/holdout/scores.json ]]; then
+            if ! "${reference[@]}" --test-tail-auto; then
+                printf '%s\n' 'The primary M2 control worker will finish the remaining test packs' >&2
+            fi
+            [[ ! -e $stop ]] || exit 0
+        fi
     fi
 fi
 [[ ! -e $stop ]] || exit 0

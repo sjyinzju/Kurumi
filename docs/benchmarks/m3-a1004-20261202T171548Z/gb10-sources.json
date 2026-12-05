@@ -1,6 +1,6 @@
 {
   "run_id": "m3-a1004-20261202T171548Z",
-  "verified_utc": "2026-12-04T13:12:25Z",
+  "verified_utc": "2026-12-05T09:18:57Z",
   "archive": {
     "path": "gb10-source.tar.gz",
     "sha256": "3c587494088489e816609f71b790806da73d5fd600976b4c6b49fc0babea6b61",
@@ -11,7 +11,7 @@
     {
       "path": "scripts/m3_gb10_ashare.py",
       "deployed_path": "code-3c5874940884/scripts/m3_gb10_ashare.py",
-      "sha256": "152741e96e1e572854f5fba033164d96475181e7f7e7ca62b7ccc0ae0bb915d5"
+      "sha256": "8a0929b40e28f0818f349b11926ff58ac93710a8cbab4e1f2341bc4a379f6f7e"
     },
     {
       "path": "scripts/m2_step7500_pi.py",
@@ -26,7 +26,7 @@
     {
       "path": "scripts/m3_gb10_stage_lanes.sh",
       "deployed_path": "dispatch-dual/m3_gb10_lane.sh",
-      "sha256": "4e7a0b6e8f9a5f8103d65b5bc952700bf11d2ba30bf4b1efab30399698fc5d82"
+      "sha256": "ccfb7ba89f22c6d2a598121c7dfee2e5744679601f00beacd7064d856b763fe1"
     },
     {
       "path": "scripts/m3_gb10_lane-base.sh",
