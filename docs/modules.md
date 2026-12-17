@@ -4,7 +4,7 @@
 
 | 模块 | 目录 | 负责人 | 当前状态与工作范围 |
 | --- | --- | --- | --- |
-| Gemma 骨干无监督训练 | [backbone](../src/kurumi/backbone/) | @施俊宇 | G0 文本骨干 CPT 脚本验证中，待金融语料审核及实训 |
+| Gemma 骨干无监督训练 | [backbone](../src/kurumi/backbone/) | @施俊宇 | G0 金融语料全文本骨干 CPT，双节点流水线预检中 |
 | 共享金融 LoRA 监督训练 | [shared](../src/kurumi/shared/) | @王润齐 | 规划中。选用高质量金融理解题目开展监督训练 |
 | 按需预路由层 | [router](../src/kurumi/router/) | @施俊宇 | 规划中。结合任务性质、实际输入和数据可用性选择负责专家和辅助专家 |
 | Benchmark 寻找、建立和测试 | [benchmarks](../benchmarks/) · [evaluation](../src/kurumi/evaluation/) | @零爽 | 规划中。筛选、改造公开金融评测集，建立封存窗口和统一测试 |
