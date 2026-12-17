@@ -23,12 +23,13 @@ flowchart TD
 
 ## 仓库导航
 
-[GitHub](https://github.com/sjyinzju/Kurumi) 管理代码、配置、评测和版本清单。[Hugging Face](https://huggingface.co/Xlab-Kurumi/Kurumi) 管理模型权重、实验检查点和正式标签。
+[GitHub](https://github.com/sjyinzju/Kurumi) 管理代码、数据处理逻辑、实验配置、评测与项目规范。[模型仓库](https://huggingface.co/Xlab-Kurumi/Kurumi) 管理模型基线、检查点、LoRA 和专家权重。[数据仓库](https://huggingface.co/datasets/Xlab-Kurumi/Kurumi-Data) 按模块管理数据集及相关材料。
 
 | 入口 | 内容 |
 | --- | --- |
 | [模块与负责人](docs/modules.md) · [源码](src/kurumi/) | 各模块的职责、目录和开发状态 |
 | [架构设计](docs/architecture.md) · [接口约定](docs/interfaces.md) | 计算路径、训练阶段和模块间协作 |
+| [数据契约](docs/data-contract.md) · [数据协作指南](https://huggingface.co/datasets/Xlab-Kurumi/Kurumi-Data/blob/main/CONTRIBUTING.md) | 数据质量、时间边界、评测隔离与按模块共享 |
 | [benchmarks](benchmarks/) · [tests](tests/) | 评测集定义、适配和集成测试 |
 | [configs](configs/) · [scripts](scripts/) · [releases](releases/) | 共享配置、执行工具和正式版本清单 |
 
