@@ -1,21 +1,29 @@
+from copy import deepcopy
+from pathlib import Path
+
 import torch
+import torch.distributed as dist
+import torch.multiprocessing as mp
 from transformers import Gemma4ForCausalLM, Gemma4TextConfig
 
-from kurumi.backbone.cpt import check_lm, windows
-from kurumi.backbone.train import batches
+from kurumi.backbone.cpt import check_lm, partition, pipeline
+from kurumi.backbone.optim import optimize, update
+from kurumi.backbone.storage import restore, save
 
 
-def test_effective_tokens():
-    assert list(batches([[2, 3, 4], [2, 5], [2, 7, 1]], 3)) == [(0, 2, 3), (2, 3, 2)]
+def test_residual():
+    p = torch.ones(4, 3, dtype=torch.bfloat16)
+    state = {}
+    for i in range(1, 11):
+        p.grad = torch.ones_like(p)
+        update(p, state, i, 0.0005, 1.0)
+    torch.testing.assert_close(p.float() + state["error"], torch.full((4, 3), 0.995), atol=2e-5, rtol=0)
 
 
-def test_windows():
-    # 每个文档独立，窗口交界 token 只计一次损失。
-    assert list(windows([3, 4, 5, 6], 3)) == [[2, 3, 4, 5], [5, 6, 1]]
-    assert list(windows([3, 4], 3)) == [[2, 3, 4, 1]]
-
-
-def test_shift_and_causality():
+def worker(rank, url):
+    torch.set_num_threads(1)
+    torch.manual_seed(8)
+    dist.init_process_group("gloo", init_method=url, world_size=2, rank=rank)
     config = Gemma4TextConfig(
         vocab_size=64,
         hidden_size=32,
@@ -24,10 +32,42 @@ def test_shift_and_causality():
         num_attention_heads=2,
         num_key_value_heads=1,
         head_dim=16,
+        global_head_dim=16,
+        num_global_key_value_heads=1,
         hidden_size_per_layer_input=0,
         layer_types=["sliding_attention", "full_attention"],
         attention_k_eq_v=True,
         final_logit_softcapping=30.0,
     )
-    model = Gemma4ForCausalLM(config).eval()
-    check_lm(model, torch.tensor([[2, 7, 9, 8, 1]]))
+    model = Gemma4ForCausalLM(config).bfloat16().eval()
+    text = partition(deepcopy(model.model), rank, 1)
+    batch = [torch.tensor([[~2, 7, ~9, 8, 1]]), torch.tensor([[~2, 5, 1]])]
+    check_lm(model, batch[0].abs())
+    expected = 0
+    for row in batch:
+        ids = torch.where(row < 0, ~row, row)
+        expected += model(ids, labels=row.masked_fill(row < 0, -100), use_cache=False).loss * (row >= 0).sum()
+    (expected / 5).backward()
+    loss = pipeline(text, rank, batch, {"chunk": 2, "recompute": 1}, 5)
+    if rank == 0:
+        torch.testing.assert_close(loss, expected, atol=0.03, rtol=0.002)
+    for name, p in text.named_parameters():
+        ref = model.model.get_parameter(name).grad
+        torch.testing.assert_close(p.grad, ref, atol=0.02, rtol=0.05)
+    states = {}
+    optimize(text, states, 1, 0.001)
+    root = Path(url.removeprefix("file://")).parent
+    info = {"step": 1, "validation_index": 0}
+    save(root, text, states, info)
+    clone = partition(deepcopy(model.model), rank, 1)
+    restored = {}
+    assert restore(root / "step-1-0", clone, restored) == info
+    for name, p in text.named_parameters():
+        assert torch.equal(p, clone.get_parameter(name))
+        for key, v in states[name].items():
+            assert torch.equal(v, restored[name][key])
+    dist.destroy_process_group()
+
+
+def test_pipeline_matches_native(tmp_path):
+    mp.spawn(worker, args=((tmp_path / "init").as_uri(),), nprocs=2)
