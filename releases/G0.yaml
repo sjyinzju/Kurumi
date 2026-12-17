@@ -1,0 +1,22 @@
+name: Kurumi
+repository: Xlab-Kurumi/Kurumi
+tag: G0
+commit: 2dded11e340c27fd9b43454209c170a133e3bed1
+base_model: MachinePulseAI/karpo-decision-31B
+backbone: google/gemma-4-31B-it
+merged_stage: M3-7500
+architecture:
+  class: Gemma4ForConditionalGeneration
+  text_backbone: Dense
+  dtype: bfloat16
+  readout_dtype: float32
+components:
+  config: config.json
+  weights:
+    index: model.safetensors.index.json
+    shards: 12
+  readout: readout.safetensors
+  decision_config: decision_config.json
+  tokenizer: tokenizer.json
+  tokenizer_config: tokenizer_config.json
+  chat_template: chat_template.jinja
