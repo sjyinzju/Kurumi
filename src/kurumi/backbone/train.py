@@ -86,7 +86,7 @@ def main():
     base = Path(os.environ["CPT_ROOT"])
     tokens, root = base / "tokens", base / "run"
     root.mkdir(exist_ok=True)
-    cfg = json.loads(Path(__file__).with_name("g0.json").read_text())
+    cfg = json.loads(Path(__file__).with_name("g1.json").read_text())
     meta = (tokens / "ready.json").read_bytes()
     stats = json.loads(meta)["splits"]
     identity = dict(
@@ -95,10 +95,24 @@ def main():
         dataset_revision=hashlib.sha256(meta).hexdigest(),
         training_config=cfg,
     )
+    if identity["dataset_revision"] != cfg["dataset_revision"]:
+        raise ValueError("精选清单版本不符")
+    for name in ("train.json", "validation.json"):
+        if hashlib.sha256((tokens / name).read_bytes()).hexdigest() != json.loads(meta)["selection"][name]:
+            raise ValueError(name)
     train, val = [corpus(tokens, s, stats[s]) for s in ("train", "validation")]
     random.Random(cfg["seed"]).shuffle(train)
     plan = list(batches(train, cfg["batch_tokens"]))
-    text = load_g0(base / "G0", "cuda", rank, cfg["cut"])
+    pointer = root / "latest.json"
+    pilot = not pointer.exists()
+    path = None
+    if not pilot:
+        path = root / json.loads(pointer.read_text())["directory"]
+        progress = json.loads((path / "progress.json").read_text())
+        if any(progress[k] != v for k, v in identity.items()):
+            raise ValueError("训练版本不匹配")
+    loading = time.monotonic()
+    text = load_g0(base / "G0", "cuda", rank, cfg["cut"], path)
     count = torch.tensor(sum(p.numel() for p in text.parameters() if p.requires_grad), device="cuda")
     print("rank", rank, "parameters", count.item(), "memory", torch.cuda.mem_get_info(), flush=True)
     dist.all_reduce(count)
@@ -106,8 +120,6 @@ def main():
         raise RuntimeError("全骨干参数量不符")
     log("ready", **identity, steps=len(plan), parameters=count.item(), data=stats)
     states = {}
-    pointer = root / "latest.json"
-    pilot = not pointer.exists()
     probe = val[:3]
     probe_n = sum(n for _, n in probe)
     if pilot:
@@ -124,14 +136,12 @@ def main():
         with torch.no_grad():
             log("initial_probe", loss=run(text, probe, cfg, probe_n) / probe_n)
     else:
-        path = root / json.loads(pointer.read_text())["directory"]
-        progress = json.loads((path / "progress.json").read_text())
-        if any(progress[k] != v for k, v in identity.items()):
-            raise ValueError("训练版本不匹配")
-        restore(path, text, states)
-        log("resumed", step=progress["step"], targets=progress["targets"])
+        restore(path, text, states, optimizer_only=True)
+        log("resumed", step=progress["step"], targets=progress["targets"], seconds=time.monotonic() - loading)
     end = int(os.environ["SLURM_JOB_END_TIME"]) - cfg["reserve_seconds"]
     start_step = progress["step"]
+    finishing = start_step == len(plan) and not progress["validating"]
+    progress.pop("milestone", None)
     while not due(end):
         step = progress["step"]
         if progress["validating"]:
@@ -177,9 +187,18 @@ def main():
         if pilot and step == 2:
             check_updates(text, before, states)
             break
+        if step == round(len(plan) * cfg["warmup"]):
+            progress["milestone"] = "before_decay"
+        for threshold in cfg["milestones"]:
+            if progress["targets"] - n < threshold <= progress["targets"]:
+                progress["milestone"] = str(threshold)
+        if step == len(plan):
+            progress["milestone"] = "100M"
+        if "milestone" in progress:
+            break
     if progress["step"] == start_step and not progress["validation_index"] and progress["step"] != len(plan):
         raise RuntimeError("作业未推进")
-    done = progress["step"] == len(plan) and not progress["validating"]
+    done = finishing
     if pilot and progress["step"] != 2:
         raise RuntimeError("预检超时")
     if done and progress["targets"] != stats["train"]["targets"]:
@@ -192,15 +211,16 @@ def main():
             k: {key: t.flatten()[:1024].clone() for key, t in state.items()} for k, state in states.items()
         }
     start = time.monotonic()
-    save(root, text, states, progress)
-    log("saved", step=progress["step"], seconds=time.monotonic() - start)
+    if not done:
+        save(root, text, states, progress)
+        log("saved", step=progress["step"], seconds=time.monotonic() - start)
     if pilot or done:
         with torch.no_grad():
-            for p in text.parameters():
-                p.zero_()
+            del text
             states.clear()
             path = root / json.loads(pointer.read_text())["directory"]
-            if restore(path, text, states) != progress:
+            text = load_g0(base / "G0", "cuda", rank, cfg["cut"], path)
+            if restore(path, text, states, optimizer_only=True) != progress:
                 raise ValueError("恢复进度不一致")
             for k, v in sample(text).items():
                 torch.testing.assert_close(v, snapshot[k], rtol=0, atol=0)
@@ -210,7 +230,7 @@ def main():
             actual = run(text, probe, cfg, probe_n)
             if not math.isclose(actual, reference, rel_tol=1e-5):
                 raise ArithmeticError("重载损失不符")
-            log("reload", loss=actual / probe_n, step=progress["step"])
+            log("reload", loss=actual / probe_n, step=progress["step"], seconds=time.monotonic() - start)
         if done:
             if rank == 0:
                 export(base, path, progress)
@@ -231,7 +251,7 @@ def main():
 if __name__ == "__main__":
     torch.cuda.set_device(0)
     dist.init_process_group(
-        "nccl", rank=int(os.environ["SLURM_PROCID"]), world_size=2, timeout=timedelta(minutes=25)
+        "nccl", rank=int(os.environ["SLURM_PROCID"]), world_size=2, timeout=timedelta(minutes=55)
     )
     main()
     dist.destroy_process_group()

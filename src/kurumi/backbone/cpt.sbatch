@@ -7,7 +7,7 @@
 #SBATCH --mem=112G
 #SBATCH --time=04:00:00
 #SBATCH -o cpt-%j.log
-#SBATCH --job-name=kurumi-g0-cpt
+#SBATCH --job-name=kurumi-g1-cpt
 #SBATCH --no-requeue
 set -eo pipefail
 umask 077
@@ -30,7 +30,7 @@ r=json.load(open(sys.argv[1]))
 assert r["job"]==sys.argv[2]
 print("complete" if r["done"] else "continue")' "$CPT_ROOT/run/result.json" "$SLURM_JOB_ID")
 if [[ $state == continue ]]; then
-    test "${1:-0}" -lt 1500
+    test "${1:-0}" -lt 120
     unset SLURM_JOB_END_TIME
     sbatch --dependency="afterok:$SLURM_JOB_ID" --kill-on-invalid-dep=yes "$module/cpt.sbatch" "$((${1:-0}+1))"
 fi
