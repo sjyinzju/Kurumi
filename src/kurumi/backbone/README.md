@@ -1,6 +1,6 @@
 # G0 金融语料全骨干继续预训练
 
-`g0/backbone/001` 使用 `releases/G0.yaml` 固定的 Dense 基座和 [g0.json](g0.json)。运行环境：Python 3.12、PyTorch 2.14.1+cu130、Transformers 5.17.0、safetensors 0.8.0，预处理另用发布集的 `cpt_dataset.py` 和 pyarrow。数据、权重、检查点和日志均在私有共享目录内。
+`g0/backbone/002` 使用 `releases/G0.yaml` 固定的 Dense 基座和 [g1.json](g1.json)。旧实验 `001` 的 [g0.json](g0.json) 配合提交 `dbf9f0d` 使用。运行环境：Python 3.12、PyTorch 2.14.1+cu130、Transformers 5.17.0、safetensors 0.8.0，预处理另用发布集的 `cpt_dataset.py`、NumPy 和 pyarrow。数据、权重、检查点和日志均在私有共享目录内。
 
 ## 输入与采样
 
@@ -8,10 +8,16 @@
 
 ```bash
 module=src/kurumi/backbone
+module=$(realpath "$module")
+# 已有原发布缓存时跳过 prepare。g1 内放 reports/、cpt_sampling.json，G0 链接到上级基座。
 PYTHONPATH="$CPT_ROOT/data" python "$module/prepare.py" "$CPT_ROOT/data" "$CPT_ROOT/tokens"
+export CPT_ROOT="$CPT_ROOT/g1"
+(cd "$CPT_ROOT" && PYTHONPATH=../data python "$module/curate.py")
 ```
 
 核对固定清单、分词器、分片字节数、来源、跨划分重叠及重编码计数，记录各文件摘要到 `tokens/ready.json`。文档独立切窗，上限 4096，复用一个上下文 token，保留原有标签屏蔽。二进制 int32 的负值按位取反还原输入，负值位置不预测。原生右移一次，逐目标平均。训练按种子 7500 无放回乱序一轮，每步累积完整窗口至至少 32768 个有效目标，保留尾批。验证仅前向，预检前三窗供恢复对照；每 2000 步和末步覆盖完整验证集，分段保存验证游标与累计损失。
+
+精选按发布文档完整选入。先锁定学习链、能力代表、各小类标签与稀缺文档。按原能力权重、深度、基础性、来源分散度及新增 8 元组指纹动态计分，在配比约束内补齐。与验证文档共享至少 5 个抽样指纹且占较短指纹集一半以上的文档隔离。`documents.json` 记录选入次序与隔离项，`bodies.bin` 每条为选入字节及 32 字节原正文哈希。扩容时先固定已选 ID，再按剩余预算增选。`train.json` 引用上级只读缓存；验证索引和数据原样链接。`ready.json` 固定来源与索引，`audit.json` 对比全部小类。精选单轮 2846 步，第 85 步结束预热。
 
 ## 两节点单卡流水线
 
@@ -23,4 +29,4 @@ BF16 权重、梯度及舍入残差分别占每参数 2 字节，两段常驻峰
 
 从同步后的仓库根目录执行。导出绝对路径 `CPT_ROOT`、`CPT_ENV`（激活脚本）和 `CPT_COMMIT`（本地完整提交号）。先用固定版本的 SHA256 清单验证 G0 全部分片和附件，通过后将清单放到 `G0/verified`。确认无同名待运行作业后执行一次 `sbatch src/kurumi/backbone/cpt.sbatch`。
 
-首作业用真实训练集做前两步，检查全部梯度、代表权重或其残差、有限损失、优化器与清空后重载的一致性。通过后按 `afterok` 串行提交下一段，前两步计入同一轮。单段限 4 小时，预留 30 分钟保存，最多接续 1500 段。失败即停。`cpt-<job>.log` 记录吞吐、显存和损失。每段结束写入 `run/step-*`，两侧就绪后原子替换 `run/latest.json`，再回收上个检查点。异常后先核查日志、提交号和 `run/result.json`；确认预检通过、版本一致且无排队副本，再用同一入口恢复。末步输出 `model/`，硬链接文本分片，重建完整索引，核对导出重载损失；`manifest.json` 记录版本、指标和权重摘要。
+首作业用真实训练集做前两步，检查全部梯度、代表权重或其残差、有限损失、优化器与释放后直接重载的一致性。通过后按 `afterok` 串行提交下一段，前两步计入同一轮。单段限 4 小时，预留 1950 秒保存，最多接续 120 段。失败即停。`cpt-<job>.log` 记录吞吐、显存和损失。每段结束写入 `run/step-*`，两侧就绪后原子替换 `run/latest.json`，回收普通旧点，保留预热末步、首次达到 10/25/50/75M 和单遍末步的全部恢复状态。恢复直接加载该点，跳过原始基座权重。异常后先核查日志、提交号和 `run/result.json`；确认预检通过、版本一致且无排队副本，再用同一入口恢复。末次验证后独立作业输出 `model/`，硬链接文本分片，重建完整索引，核对导出重载损失；`manifest.json` 记录版本、指标和权重摘要。
