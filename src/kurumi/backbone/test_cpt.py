@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
+from safetensors.torch import save_file
 from transformers import Gemma4ForCausalLM, Gemma4TextConfig
 
 from kurumi.backbone.cpt import check_lm, load_g0, partition, pipeline
@@ -60,7 +61,17 @@ def worker(rank, url):
     optimize(text, states, 1, 0.001)
     root = Path(url.removeprefix("file://")).parent
     info = {"step": 1, "validation_index": 0, "history": [], "milestone": "before_decay"}
-    save(root, text, states, info)
+    # 模拟另一节点在首次写入时尚未看到刚创建的 NFS 目录。
+    def delayed_write(tensors, path):
+        nonlocal delayed
+        if delayed:
+            delayed = False
+            return save_file(tensors, path.parent / "not-visible" / path.name)
+        return save_file(tensors, path)
+
+    delayed = rank == 1
+    with patch("kurumi.backbone.storage.save_file", side_effect=delayed_write):
+        save(root, text, states, info)
     if not rank:
         (root / "config.json").write_text(json.dumps({"text_config": config.to_dict()}))
         (root / "model.safetensors.index.json").write_text('{"weight_map":{}}')

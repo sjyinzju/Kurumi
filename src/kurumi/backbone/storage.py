@@ -3,11 +3,12 @@
 import hashlib
 import json
 import shutil
+import time
 from pathlib import Path
 
 import torch
 import torch.distributed as dist
-from safetensors import safe_open
+from safetensors import SafetensorError, safe_open
 from safetensors.torch import save_file
 
 
@@ -26,28 +27,41 @@ def groups(text):
             yield name, module
 
 
+def _write_shard(tensors, path):
+    # 进程同步不会清除另一节点的 NFS 目录负缓存。
+    deadline = time.monotonic() + 65
+    while True:
+        try:
+            save_file(tensors, path)
+            return
+        except SafetensorError as exc:
+            if "(os error 2)" not in str(exc) or time.monotonic() >= deadline:
+                raise
+            time.sleep(1)
+
+
 def save(root, text, states, progress):
     name = f"step-{progress['step']}-{progress['validation_index']}"
     if progress["history"] and progress["history"][-1][0] == progress["step"]:
         name += "-validated"
     path = root / name
-    if (path / "progress.json").exists():
-        raise FileExistsError(path)
     if dist.get_rank() == 0:
+        if (path / "progress.json").exists():
+            raise FileExistsError(path)
         if shutil.disk_usage(root).free < 11 * sum(p.numel() for p in text.parameters()):
             raise OSError("检查点空间不足")
         path.mkdir(exist_ok=True)
     dist.barrier()
     for prefix, module in groups(text):
         weights = {"language_model." + prefix + "." + k: v.cpu() for k, v in module.state_dict().items()}
-        save_file(weights, path / f"{prefix}.safetensors")
+        _write_shard(weights, path / f"{prefix}.safetensors")
         del weights
         aux = {
             key + "." + k: v.cpu()
             for key, _ in module.named_parameters()
             for k, v in states[prefix + "." + key].items()
         }
-        save_file(aux, path / f"{prefix}.optim.safetensors")
+        _write_shard(aux, path / f"{prefix}.optim.safetensors")
         del aux
     dist.barrier()
     if dist.get_rank() == 0:
