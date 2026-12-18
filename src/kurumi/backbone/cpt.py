@@ -26,7 +26,7 @@ def partition(text, rank, cut):
     return text
 
 
-def load_g0(root, device, rank, cut):
+def load_g0(root, device, rank, cut, resume=None):
     config = Gemma4TextConfig(**json.loads((root / "config.json").read_text())["text_config"])
     config.use_cache = False
     tokenizer = AutoTokenizer.from_pretrained(root, local_files_only=True)
@@ -47,6 +47,11 @@ def load_g0(root, device, rank, cut):
     if any("lm_head" in k for k in index):
         raise ValueError("发现独立输出权重，请核对基座")
     wanted = text.state_dict()
+    if resume is not None:
+        for key in wanted:
+            prefix = ".".join(key.split(".")[:2]) if key.startswith("layers.") else key.split(".")[0]
+            index["language_model." + key] = prefix + ".safetensors"
+        root = resume
     state = {}
     for shard in sorted({index["language_model." + key] for key in wanted}):
         with safe_open(root / shard, framework="pt") as f:
@@ -54,7 +59,10 @@ def load_g0(root, device, rank, cut):
                 if key.startswith("language_model.") and key[15:] in wanted:
                     if index[key] != shard:
                         raise ValueError("分片索引错误")
-                    state[key.removeprefix("language_model.")] = f.get_tensor(key).to(device)
+                    tensor = f.get_tensor(key)
+                    if tensor.dtype != torch.bfloat16:
+                        raise TypeError(key)
+                    state[key.removeprefix("language_model.")] = tensor.to(device)
     text.load_state_dict(state, strict=True, assign=True)
     text.to(device)
     if not all(layer.self_attn.is_causal for layer in text.layers.values()):

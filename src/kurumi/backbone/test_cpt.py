@@ -1,12 +1,14 @@
+import json
 from copy import deepcopy
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
 from transformers import Gemma4ForCausalLM, Gemma4TextConfig
 
-from kurumi.backbone.cpt import check_lm, partition, pipeline
+from kurumi.backbone.cpt import check_lm, load_g0, partition, pipeline
 from kurumi.backbone.optim import optimize, update
 from kurumi.backbone.storage import restore, save
 
@@ -57,15 +59,24 @@ def worker(rank, url):
     states = {}
     optimize(text, states, 1, 0.001)
     root = Path(url.removeprefix("file://")).parent
-    info = {"step": 1, "validation_index": 0}
+    info = {"step": 1, "validation_index": 0, "history": [], "milestone": "before_decay"}
     save(root, text, states, info)
-    clone = partition(deepcopy(model.model), rank, 1)
+    if not rank:
+        (root / "config.json").write_text(json.dumps({"text_config": config.to_dict()}))
+        (root / "model.safetensors.index.json").write_text('{"weight_map":{}}')
+    dist.barrier()
+    tok = MagicMock(bos_token_id=2, eos_token_id=1, pad_token_id=0)
+    tok.__len__.return_value = 64
+    with patch("kurumi.backbone.cpt.AutoTokenizer.from_pretrained", return_value=tok):
+        clone = load_g0(root, "cpu", rank, 1, root / "step-1-0")
     restored = {}
-    assert restore(root / "step-1-0", clone, restored) == info
+    assert restore(root / "step-1-0", clone, restored, optimizer_only=True) == info
     for name, p in text.named_parameters():
         assert torch.equal(p, clone.get_parameter(name))
         for key, v in states[name].items():
             assert torch.equal(v, restored[name][key])
+    save(root, clone, restored, dict(step=2, validation_index=0, history=[]))
+    assert (root / "step-1-0/progress.json").exists()
     dist.destroy_process_group()
 
 

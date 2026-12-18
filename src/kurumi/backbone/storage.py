@@ -28,7 +28,11 @@ def groups(text):
 
 def save(root, text, states, progress):
     name = f"step-{progress['step']}-{progress['validation_index']}"
+    if progress["history"] and progress["history"][-1][0] == progress["step"]:
+        name += "-validated"
     path = root / name
+    if (path / "progress.json").exists():
+        raise FileExistsError(path)
     if dist.get_rank() == 0:
         if shutil.disk_usage(root).free < 11 * sum(p.numel() for p in text.parameters()):
             raise OSError("检查点空间不足")
@@ -50,17 +54,22 @@ def save(root, text, states, progress):
         atomic(path / "progress.json", progress)
         atomic(root / "latest.json", {"directory": name})
         for old in root.glob("step-*-*"):
-            if old != path:
+            if (
+                old != path
+                and (old / "progress.json").exists()
+                and not json.loads((old / "progress.json").read_text()).get("milestone")
+            ):
                 shutil.rmtree(old)
     dist.barrier()
 
 
 @torch.no_grad()
-def restore(path: Path, text, states):
+def restore(path: Path, text, states, *, optimizer_only=False):
     for prefix, module in groups(text):
-        with safe_open(path / f"{prefix}.safetensors", framework="pt") as f:
-            for k, w in module.state_dict().items():
-                w.copy_(f.get_tensor("language_model." + prefix + "." + k))
+        if not optimizer_only:
+            with safe_open(path / f"{prefix}.safetensors", framework="pt") as f:
+                for k, w in module.state_dict().items():
+                    w.copy_(f.get_tensor("language_model." + prefix + "." + k))
         with safe_open(path / f"{prefix}.optim.safetensors", framework="pt") as f:
             for key, p in module.named_parameters():
                 names = ("error", "row", "col") if p.ndim == 2 else ("error", "row")
@@ -117,7 +126,7 @@ def export(base, path, progress):
             weights_sha256=hashes,
             base_revision="G0",
             module="backbone",
-            experiment_id="g0/backbone/001",
+            experiment_id="g0/backbone/002",
             interface_version="G0",
             metrics={"validation_ce": progress["history"][-1][1]},
         ),
