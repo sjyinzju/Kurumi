@@ -50,10 +50,11 @@ token.txt
 id_rsa
 id_ed25519
 
-# 数据目录仅匹配仓库根，保留 src/kurumi/data
+# 数据目录仅匹配仓库根与评测本地封存目录，保留 src/kurumi/data
 /data/
 /datasets/
 /corpora/
+benchmarks/data/
 *.parquet
 *.arrow
 *.feather

@@ -1,0 +1,169 @@
+{
+  "schema_version": "kurumi-static-v1",
+  "generated_at_utc": "2026-12-26T09:02:43.770862+00:00",
+  "split_policy": "entity_grouped_sha256_80_5_15",
+  "contamination_guard": {
+    "n_gram": 13,
+    "max_overlap_ratio": 0.05,
+    "num_hashed_fingerprints": 237947,
+    "disjointness_verified": true
+  },
+  "source_fetch_log": [
+    {
+      "source": "DianJin/CFLUE",
+      "board": "basic_finance",
+      "records": 1460,
+      "status": "cached"
+    },
+    {
+      "source": "cais/mmlu:professional_accounting",
+      "board": "basic_finance",
+      "records": 318,
+      "status": "cached"
+    },
+    {
+      "source": "cais/mmlu:high_school_macroeconomics",
+      "board": "basic_finance",
+      "records": 435,
+      "status": "cached"
+    },
+    {
+      "source": "cais/mmlu:econometrics",
+      "board": "basic_finance",
+      "records": 131,
+      "status": "cached"
+    },
+    {
+      "source": "gtfintechlab/fomc_communication",
+      "board": "market",
+      "records": 2000,
+      "status": "cached"
+    },
+    {
+      "source": "pauri32/fiqa-2018",
+      "board": "text",
+      "records": 1106,
+      "status": "cached"
+    },
+    {
+      "source": "zeroshot/twitter-financial-news-sentiment",
+      "board": "text",
+      "records": 1990,
+      "status": "cached"
+    },
+    {
+      "source": "czyssrs/FinQA",
+      "board": "factor",
+      "records": 2000,
+      "status": "cached"
+    },
+    {
+      "source": "NExTplusplus/TAT-QA",
+      "board": "factor",
+      "records": 2000,
+      "status": "cached"
+    }
+  ],
+  "boards": {
+    "basic_finance": {
+      "sources": [
+        "DianJin/CFLUE",
+        "cais/mmlu/econometrics",
+        "cais/mmlu/high_school_macroeconomics",
+        "cais/mmlu/professional_accounting"
+      ],
+      "train_count": 1850,
+      "calib_count": 117,
+      "test_count": 359,
+      "test_flip_probe_count": 374,
+      "calib_quarantined_vs_test": 2,
+      "train_quarantined_13gram": 16,
+      "unique_entity_groups": {
+        "train": 1842,
+        "calib": 116,
+        "test": 359
+      }
+    },
+    "factor": {
+      "sources": [
+        "NExTplusplus/TAT-QA",
+        "czyssrs/FinQA"
+      ],
+      "train_count": 2833,
+      "calib_count": 194,
+      "test_count": 591,
+      "test_flip_probe_count": 400,
+      "calib_quarantined_vs_test": 18,
+      "train_quarantined_13gram": 364,
+      "unique_entity_groups": {
+        "train": 1054,
+        "calib": 67,
+        "test": 203
+      }
+    },
+    "market": {
+      "sources": [
+        "gtfintechlab/FOMC"
+      ],
+      "train_count": 1639,
+      "calib_count": 83,
+      "test_count": 243,
+      "test_flip_probe_count": 300,
+      "calib_quarantined_vs_test": 1,
+      "train_quarantined_13gram": 34,
+      "unique_entity_groups": {
+        "train": 22,
+        "calib": 1,
+        "test": 4
+      }
+    },
+    "text": {
+      "sources": [
+        "pauri32/fiqa-2018",
+        "zeroshot/twitter-financial-news-sentiment"
+      ],
+      "train_count": 2582,
+      "calib_count": 130,
+      "test_count": 375,
+      "test_flip_probe_count": 300,
+      "calib_quarantined_vs_test": 1,
+      "train_quarantined_13gram": 8,
+      "unique_entity_groups": {
+        "train": 1488,
+        "calib": 85,
+        "test": 244
+      }
+    }
+  },
+  "sha256": {
+    "dist/train/basic_finance.jsonl": "0aeea29b3b2a291a830f602226f252a90c59e0608cae53a004bff1deb9e154e9",
+    "sealed/calib_inputs/basic_finance.jsonl": "eb7b67f1a1ff8136d262d2bd1a318de1a30bf3952f8d0534021947186d4183e8",
+    "sealed/calib_truth/basic_finance.jsonl": "156230a1648187236bc23b3a2bcea177015ee3f265475090f2bf4e08639b0347",
+    "sealed/test_inputs/basic_finance.jsonl": "a599b81835691f924d948e948d8571087a88bfb26afdb353678771bb8cb38923",
+    "sealed/test_truth/basic_finance.jsonl": "9cd9ccc93682329df7ad9b371c3e3d336c2376ec45877c8ed1e27740142f6576",
+    "sealed/test_flip_inputs/basic_finance.jsonl": "54486c7eb30adf47755e05c4cae674999ba467e2621bd6a4ffb74208b1984975",
+    "sealed/test_flip_truth/basic_finance.jsonl": "515649b50766194afe6887449f8a75873c69d4221537ac186b3497f53c0c8e30",
+    "dist/train/factor.jsonl": "dc2d3742b6199da969ff706c0086e79884ae42be23c93f133b1f56500416d1a6",
+    "sealed/calib_inputs/factor.jsonl": "c19cc69550ade99ce84ebaf0d1c87dcf1ff9df96aa628f8d612b00292e2b5d98",
+    "sealed/calib_truth/factor.jsonl": "98aee7676600db119043b54cb718d846c8052088cce9aef2451e9e438cd9e2a5",
+    "sealed/test_inputs/factor.jsonl": "214b7f5e75bbb4b5b02d5d7737de4f6be6311f5728f5751881523beef1d434de",
+    "sealed/test_truth/factor.jsonl": "bf6c724504f383542049e86d0d25b1b49fdecbf2caee7667e405f5a93022b8e3",
+    "sealed/test_flip_inputs/factor.jsonl": "641d05f7bd3e5b013ea30ba7df0a3906a103d0690da0fa3c0d3293bd1f828bf7",
+    "sealed/test_flip_truth/factor.jsonl": "96a5311e292fdf0644273084e1ae2d612f9bb914678db69ad62923b72e079f30",
+    "dist/train/market.jsonl": "3ac6a9be30ec8e612082a11215b90fcf445efb2d47aacd35af98af26dc55875e",
+    "sealed/calib_inputs/market.jsonl": "398f2ffe508c15d990a0d2b63f60c06b57fe963692778a379e4f94f5e8e9c81d",
+    "sealed/calib_truth/market.jsonl": "f662e458940ef37644b2c8bce8799cf0ec813dc6ce28f2d7683cf4025fb2754b",
+    "sealed/test_inputs/market.jsonl": "683199d21d7da5356740bc630e963610974a81c6d864913349f339cbd27cd4b0",
+    "sealed/test_truth/market.jsonl": "b4f2ac702daea2d837460f08b4e2da6b186a4e77307a63123736ebefe3cd69d4",
+    "sealed/test_flip_inputs/market.jsonl": "bf7f7c0855d4e423d2f5eb1da540aab1e8f22cf2fe1ffc1a5889469029e47696",
+    "sealed/test_flip_truth/market.jsonl": "aef9959bee6187e1f2df68ab0bcad230c6d76313eaf5d15fa64183cc97f43f93",
+    "dist/train/text.jsonl": "e010de977807434efbedc63e6f5257d324a76246ea808dfae0c896d3ef0ac2e9",
+    "sealed/calib_inputs/text.jsonl": "8659bc0a125efa8c48162ff8b4dc4e7a0de465682aad4a0d889ba14975e03730",
+    "sealed/calib_truth/text.jsonl": "e391b7e8a3c7fc7d935381abc876233d9e557253381f7c7c0d2b1675b7ba9010",
+    "sealed/test_inputs/text.jsonl": "061d60c956140a63ce01c08a25c0ce385bca5abe887363c1f32f53b42c2edc8a",
+    "sealed/test_truth/text.jsonl": "4138c8622e52275bdc549f2fd679f2a69567bbef8ad1cc532a292c5c0faf288d",
+    "sealed/test_flip_inputs/text.jsonl": "e00979bd45c9c9bea49862ca7937e7cf891a6b42d67c5eb0f1ccf1a0b5ffb9b6",
+    "sealed/test_flip_truth/text.jsonl": "3247bda326483d82dc9907c428fef4a08b86c302184158ccb0ec4d6bbffdd7bd",
+    "sealed/contamination_index.json": "6af2731a2351a04d0540158a03858ecc78698b412d4eb7aa7ac45983034b5f6f"
+  }
+}
