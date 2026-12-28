@@ -1,0 +1,13 @@
+{
+  "seed": 7500,
+  "cut": 28,
+  "recompute": 2,
+  "chunk": 512,
+  "pipeline": 3,
+  "batch_tokens": 32768,
+  "lr": 0.000005,
+  "warmup": 0.03,
+  "validate_every": 2000,
+  "parameters": 30697345280,
+  "reserve_seconds": 1800
+}

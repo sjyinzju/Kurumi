@@ -1,0 +1,15 @@
+{
+  "dataset_revision": "353dcc51dd3ab9cbfd306e84de75c316b5d064f24ac2563089f272b3d7aed287",
+  "milestones": [10000000, 25000000, 50000000, 75000000],
+  "seed": 7500,
+  "cut": 28,
+  "recompute": 2,
+  "chunk": 512,
+  "pipeline": 3,
+  "batch_tokens": 32768,
+  "lr": 0.000005,
+  "warmup": 0.03,
+  "validate_every": 2000,
+  "parameters": 30697345280,
+  "reserve_seconds": 1950
+}
