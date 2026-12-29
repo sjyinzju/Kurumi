@@ -4,9 +4,9 @@ Kurumi 研究面向金融领域的通用决策模型。长期目标是让同一�
 
 ## 当前基线
 
-正式开发从 [G0](https://huggingface.co/Xlab-Kurumi/Kurumi/tree/G0) 开始。它以 Gemma 4 31B-it 衍生的 Karpo-decision-31B 为基础，已合并 M3-7500 权重，保留 Dense 骨干和独立 Readout。确切提交及文件见 [G0 版本清单](releases/G0.yaml)。
+[G1](https://huggingface.co/Xlab-Kurumi/Kurumi/tree/G1) 是后续训练与模块开发的共享底座。它从 [G0](releases/G0.yaml) 出发，在精选金融语料上单遍训练全部 30,697,345,280 个文本参数，共 2,846 步、99,999,508 个有效预测目标。独立验证集交叉熵为 1.447216，尚未评测下游决策与迁移能力。
 
-代码仓库处于工程初始化阶段。下一阶段计划开展骨干领域继续预训练、共享金融理解 LoRA 监督训练和统一评测建设。下图展示拟研究的计算流程。
+下载时使用 `snapshot_download("Xlab-Kurumi/Kurumi", revision="G1")`，复现实验时固定 [G1 版本清单](releases/G1.yaml)中的完整提交。独立 Readout 和决策配置沿用 G0。下一阶段计划开展共享金融理解 LoRA 监督训练和统一评测。下图展示拟研究的计算流程。
 
 ```mermaid
 flowchart TD

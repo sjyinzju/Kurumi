@@ -4,8 +4,8 @@
 
 | 模块 | 目录 | 负责人 | 当前状态与工作范围 |
 | --- | --- | --- | --- |
-| Gemma 骨干无监督训练 | [backbone](../src/kurumi/backbone/) | @施俊宇 | G0 全文本骨干金融 CPT，G1 精选 100M 单轮、双节点流水线 |
-| 共享金融 LoRA 监督训练 | [shared](../src/kurumi/shared/) | @王润齐 | 规划中。选用高质量金融理解题目开展监督训练 |
+| Gemma 骨干无监督训练 | [backbone](../src/kurumi/backbone/) | @施俊宇 | 已发布 [G1](../releases/G1.yaml)，从 G0 完成精选 100M 单轮全骨干金融继续预训练 |
+| 共享金融 LoRA 监督训练 | [shared](../src/kurumi/shared/) | @王润齐 | 计划从 G1 开始，选用高质量金融理解题目开展监督训练 |
 | 按需预路由层 | [router](../src/kurumi/router/) | @施俊宇 | 规划中。结合任务性质、实际输入和数据可用性选择负责专家和辅助专家 |
 | Benchmark 寻找、建立和测试 | [benchmarks](../benchmarks/) · [evaluation](../src/kurumi/evaluation/) | @零爽 | 规划中。筛选、改造公开金融评测集，建立封存窗口和统一测试 |
 | 金融时序模型融入 | [timeseries](../src/kurumi/timeseries/) | 待定 | 独立研究，接入形式待验证 |

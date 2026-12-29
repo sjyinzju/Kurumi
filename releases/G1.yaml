@@ -1,0 +1,39 @@
+name: Kurumi
+repository: Xlab-Kurumi/Kurumi
+tag: G1
+commit: 0de0c0ecc65f028476f478a2e3f9af5532489043
+base_model: Xlab-Kurumi/Kurumi
+base_revision: G0
+backbone: google/gemma-4-31B-it
+training:
+  experiment_id: g0/backbone/002
+  base_commit: 2dded11e340c27fd9b43454209c170a133e3bed1
+  delivery_commit: 2262f3bb12ade2a6ac2febb8df48eef36d82d49a
+  code_commit: 9c2a8c32d80b08bd94ac9ab738c0e03e0d4512a6
+  resumed_from_code_commit: b8043b520bb68e813b2ea849c1e39a93bad07aec
+  training_config: src/kurumi/backbone/g1.json
+  instructions: src/kurumi/backbone/README.md
+  dataset_source: external_financial_cpt
+  dataset_revision: 353dcc51dd3ab9cbfd306e84de75c316b5d064f24ac2563089f272b3d7aed287
+  trainable_text_parameters: 30697345280
+  step: 2846
+  targets: 99999508
+  validation_ce: 1.4472162001818514
+  downstream_benchmarks: not_run
+  manifest: manifest.json
+  metrics: metrics.json
+architecture:
+  class: Gemma4ForConditionalGeneration
+  text_backbone: Dense
+  dtype: bfloat16
+  readout_dtype: float32
+components:
+  config: config.json
+  weights:
+    index: model.safetensors.index.json
+    shards: 63
+  readout: readout.safetensors
+  decision_config: decision_config.json
+  tokenizer: tokenizer.json
+  tokenizer_config: tokenizer_config.json
+  chat_template: chat_template.jinja

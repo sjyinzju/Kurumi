@@ -4,7 +4,7 @@
 
 ## 1. 接手模块
 
-从[模块表](docs/modules.md)找到目录、负责人和依赖，阅读[计算路径](docs/architecture.md)与[公共接口约定](docs/interfaces.md)。与协作者确认这次要检验的问题、对照基线和评测方法。当前正式起点见 [G0 清单](releases/G0.yaml)。
+从[模块表](docs/modules.md)找到目录、负责人和依赖，阅读[计算路径](docs/architecture.md)与[公共接口约定](docs/interfaces.md)。与协作者确认这次要检验的问题、对照基线和评测方法。当前正式起点见 [G1 清单](releases/G1.yaml)。
 
 使用 Python 3.11 或 3.12，在激活的虚拟环境中从仓库根目录执行以下命令。
 
@@ -38,7 +38,7 @@ python -m ruff check .
 
 按[数据契约](docs/data-contract.md)检查质量、时间边界和评测隔离。各模块自行组织数据，按[数据协作指南](https://huggingface.co/datasets/Xlab-Kurumi/Kurumi-Data/blob/main/CONTRIBUTING.md)上传或下载指定目录。
 
-以风险专家为例，实验 ID `g0/risk/001` 对应模型分支 `exp/g0/risk/001`。在 GitHub 提交可复现的配置与运行说明，记下实际运行的代码 SHA。改变实验方案时使用新的 ID。
+以风险专家为例，实验 ID `g1/risk/001` 对应模型分支 `exp/g1/risk/001`。在 GitHub 提交可复现的配置与运行说明，记下实际运行的代码 SHA。改变实验方案时使用新的 ID。
 
 | 阶段 | 应保留的信息 |
 | --- | --- |
